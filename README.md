@@ -30,4 +30,4 @@ Git bỏ qua thư viện, tài nguyên cài trên máy và tệp build. Xem **AG
 - Đóng EXE rồi chạy **Run-Development.ps1** để thử trên trình duyệt với cùng thư viện. Dùng **-Port** nếu cần cổng khác.
 - Chạy **Build-Desktop.ps1** để build EXE. Với bản clone sạch, trỏ **SPEAK_KING_BUILD_PYTHON** tới Python Windows x64 3.12 đã cài **filelock**. Bản cài hiện có mặc định dùng Python trong **App Files/**. Dùng **-RefreshRuntimes** cùng Python bên ngoài để dựng lại Python tối thiểu.
 - Kiểm thử bằng **python -B -m unittest discover -s app/tests -v**.
-- Từ bản đã build, chạy **python -B build_share.py** để tạo ZIP desktop trong **Share/**. Người nhận cài model qua **Resource packs** và có thể thêm giọng mẫu bằng **Add reference voice**.
+- Từ bản đã build, chạy **python -B build_share.py** để tạo ZIP desktop trong **Share/**. Thêm **--include-chatgpt-voice** nếu muốn kèm giọng mẫu từ **Projects/voices/chatgpt/**. Người nhận cài model qua **Resource packs** và có thể thêm giọng mẫu bằng **Add reference voice**.
