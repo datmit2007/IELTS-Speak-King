@@ -1,0 +1,15 @@
+/.build/
+/.legacy-original/
+/App Files/
+/IELTS Speak King.exe
+/Projects/
+/Resource Pack/
+/Runtime/
+/Share/
+/.p-*/
+/.pack-test-*/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+/desktop/.build/
+/desktop/.sdk/

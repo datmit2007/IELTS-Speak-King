@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IELTS Speak King</title>
+<script>
+if (location.protocol === 'file:') {
+    location.replace('http://127.0.0.1:8765/' + location.search + location.hash);
+}
+</script>
+<link rel="stylesheet" href="app/roboto.css">
+<link rel="stylesheet" href="app/library.css">
+<body class="library-home">
+<main class="library" id="library-home">
+    <header class="library-heading">
+        <h1><img src="app/SpeakKing.ico" alt="IELTS Speak King" width="168" height="168"></h1>
+        <div class="create-actions" id="create-actions">
+            <button id="create-job" class="job-badge" type="button" hidden>Processing…</button>
+            <button id="create-open" class="create-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Create</button>
+        </div>
+    </header>
+    <section class="library-section" aria-labelledby="videos">
+        <h2 id="videos">Your videos</h2>
+        <div id="library-list" class="library-grid"></div>
+    </section>
+    <section class="library-section audio-home" aria-labelledby="audios">
+        <div class="audio-section-heading"><h2 id="audios">Your audio</h2></div>
+        <div id="audio-days" class="audio-day-grid"><p class="library-empty">Create speech from text to start your audio library.</p></div>
+    </section>
+</main>
+<div id="watch-create-actions" hidden></div>
+<iframe id="lesson-frame" title="Video player" allow="autoplay *; fullscreen *" allowfullscreen hidden></iframe>
+<main id="audio-page" class="library audio-page" hidden>
+    <header class="audio-page-heading"><a class="home-link" href="#">Home</a><div class="audio-page-title"><p class="audio-eyebrow">YOUR AUDIO</p><h1 id="audio-day-title"></h1></div><div id="audio-create-actions"></div></header>
+    <p id="audio-library-error" class="create-error" role="alert" hidden></p>
+    <div id="audio-sentences" class="audio-sentences"></div>
+</main>
+<dialog id="delete-audio-dialog" class="delete-dialog" aria-labelledby="delete-audio-title">
+    <h2 id="delete-audio-title">Permanently delete this audio?</h2>
+    <div class="delete-video"><div class="delete-video-info"><p class="delete-video-title"></p><p class="delete-video-meta"></p></div></div>
+    <label class="delete-confirm"><input type="checkbox"><span>I understand this permanently deletes the audio and its saved text.</span></label>
+    <p class="delete-error" role="alert" hidden></p>
+    <div class="delete-actions"><button type="button" class="delete-cancel" autofocus>Cancel</button><button type="button" class="delete-forever" disabled>Delete forever</button></div>
+</dialog>
+<dialog id="create-dialog" aria-labelledby="create-title">
+    <header class="create-heading"><h2 id="create-title">Create</h2><div class="create-heading-actions"><button id="create-resources" class="create-secondary create-packs" type="button" data-resource-packs aria-haspopup="dialog" aria-controls="resource-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></svg>Resource packs</button><button id="create-close" class="create-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div></header>
+    <div class="create-body">
+        <div class="create-tabs" role="tablist" aria-label="Creation type">
+            <button id="create-tab-asr" type="button" role="tab" aria-selected="true" aria-controls="create-form">Speech to text</button>
+            <button id="create-tab-tts" type="button" role="tab" aria-selected="false" aria-controls="tts-form" tabindex="-1">Text to speech</button>
+        </div>
+        <p id="create-error" class="create-error" role="alert" hidden></p>
+        <form id="create-form" role="tabpanel" aria-labelledby="create-tab-asr">
+            <section class="create-form-section create-video-source" aria-labelledby="video-source-heading">
+                <h3 id="video-source-heading">Video source</h3>
+                <label id="create-drop" class="create-drop" for="create-file">
+                    <span class="create-upload-icon"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 32V10m-8 8 8-8 8 8M10 31v7h28v-7"/></svg></span>
+                    <span class="create-file-copy"><strong id="create-file-name">Drag and drop a video to upload</strong><span id="create-file-hint">Choose a file, or paste a copied video</span></span>
+                    <span class="create-file-button">Select video</span>
+                    <input id="create-file" type="file" accept="video/*,.mkv,.ts,.mts,.m2ts,.flv" aria-label="Select a video" aria-describedby="create-file-hint">
+                </label>
+                <label class="create-url-label" for="create-url">Or use a video link</label>
+                <input id="create-url" type="url" placeholder="Paste a YouTube or video link" autocomplete="off">
+            </section>
+            <fieldset id="asr-options" class="create-model-options">
+                <legend>Model</legend>
+                <div class="create-model-choices">
+                    <label class="create-model-choice">
+                        <input type="radio" name="asr-mode" value="nano" aria-labelledby="asr-nano-label" aria-describedby="asr-nano-description">
+                        <span class="create-model-copy">
+                            <strong id="asr-nano-label">Cohere Transcribe 2.0 Nano</strong>
+                            <span id="asr-nano-description">Faster transcription with one transcript.</span>
+                        </span>
+                    </label>
+                    <label class="create-model-choice">
+                        <input type="radio" name="asr-mode" value="full" aria-labelledby="asr-full-label" aria-describedby="asr-full-description">
+                        <span class="create-model-copy">
+                            <strong id="asr-full-label">Cohere Transcribe 2.0</strong>
+                            <span id="asr-full-description">The video opens when the larger model finishes its transcript.</span>
+                        </span>
+                    </label>
+                    <label class="create-model-choice">
+                        <input type="radio" name="asr-mode" value="both" checked aria-labelledby="asr-both-label" aria-describedby="asr-both-description">
+                        <span class="create-model-copy">
+                            <strong id="asr-both-label">Both models</strong>
+                            <span id="asr-both-description">Watch after Nano finishes. The larger model saves a separate transcript for comparison.</span>
+                        </span>
+                    </label>
+                </div>
+            </fieldset>
+            <div class="resource-inline" id="video-resource" hidden><div><strong id="video-resource-title"></strong><span id="video-resource-message"></span></div><button class="create-secondary" id="video-resource-get" type="button" data-resource-pack="reference">Get Cohere Transcribe 2.0</button></div>
+            <footer class="create-footer"><button id="create-submit" class="create-primary" type="submit" disabled>Add video</button></footer>
+        </form>
+        <form id="tts-form" role="tabpanel" aria-labelledby="create-tab-tts" hidden>
+            <div id="tts-loading" class="tts-loading" role="status" hidden><span id="tts-loading-title">Loading model…</span><progress aria-label="Model loading progress"></progress></div>
+            <div id="tts-session-strip" class="tts-session-strip" hidden>
+                <span class="model-status-dot" aria-hidden="true"></span><div><strong id="tts-session-name"></strong></div>
+                <button class="model-text-button" type="button" data-unload-model>Unload model</button>
+            </div>
+            <section class="create-form-section" aria-labelledby="tts-sentences-heading">
+                <h3 id="tts-sentences-heading"><label for="tts-text">Sentences</label></h3>
+                <textarea id="tts-text" rows="4" maxlength="10000" placeholder="Type or paste your English sentences here."></textarea>
+                <div class="tts-text-meta"><span>One audio per line · up to 20 lines</span><span id="tts-count">0 sentences</span></div>
+            </section>
+            <fieldset id="tts-model-options" class="create-model-options">
+                <legend>Model</legend>
+                <div class="create-model-choices">
+                    <label class="create-model-choice">
+                        <input type="radio" name="tts-model" value="chatterbox" checked aria-labelledby="tts-chatterbox-label" aria-describedby="tts-chatterbox-description">
+                        <span class="create-model-copy">
+                            <strong id="tts-chatterbox-label">Chatterbox</strong>
+                            <span id="tts-chatterbox-description">Generate speech using a saved reference voice.</span>
+                        </span>
+                    </label>
+                    <label class="create-model-choice">
+                        <input type="radio" name="tts-model" value="qwen3" aria-labelledby="tts-qwen-label" aria-describedby="tts-qwen-description">
+                        <span class="create-model-copy">
+                            <strong id="tts-qwen-label">Qwen3</strong>
+                            <span id="tts-qwen-description">Use a reference recording or design a voice from a description.</span>
+                        </span>
+                    </label>
+                </div>
+            </fieldset>
+            <div class="resource-inline" id="tts-resource" hidden><div><strong id="tts-resource-title"></strong><span id="tts-resource-message"></span></div><button class="create-secondary" id="tts-resource-get" type="button">Get model</button></div>
+            <section id="tts-voice-settings" class="create-form-section" aria-labelledby="tts-voice-heading">
+                <h3 id="tts-voice-heading">Voice settings</h3>
+                <div id="tts-model-fields" class="tts-model-fields">
+                    <div id="tts-voice-field" class="tts-model-field" hidden><label id="tts-voice-label" for="tts-voice-trigger">Qwen3 voice</label><select id="tts-voice" data-option-picker="voice" aria-labelledby="tts-voice-label" hidden><option value="clone">Reference voice</option><option value="design">VoiceDesign preset</option></select></div>
+                    <div id="tts-reference-field" class="tts-model-field"><label id="tts-reference-label" for="tts-reference-trigger">Reference voice</label><select id="tts-reference" data-option-picker="reference" data-empty-label="No voices saved" aria-labelledby="tts-reference-label" hidden></select></div>
+                </div>
+                <details id="reference-editor" class="reference-editor">
+                    <summary><span aria-hidden="true">+</span> Add reference voice</summary>
+                    <div class="reference-editor-body">
+                        <div class="reference-upload-fields">
+                            <label for="reference-name">Voice name<input id="reference-name" name="name" form="reference-voice-form" type="text" maxlength="80" placeholder="Name this voice"></label>
+                            <label for="reference-file">WAV recording<input id="reference-file" name="audio" form="reference-voice-form" type="file" accept=".wav,audio/wav,audio/x-wav"></label>
+                        </div>
+                        <p class="reference-hint">Use a 1–60 second WAV, up to 16 MiB.</p>
+                        <label for="reference-transcript">Words spoken in the recording <span>(optional)</span></label>
+                        <textarea id="reference-transcript" name="transcript" form="reference-voice-form" rows="2" maxlength="2000" placeholder="Adding the exact words helps Qwen3 match the voice."></textarea>
+                        <div class="reference-upload-actions">
+                            <p id="reference-status" role="status"></p>
+                            <button id="reference-save" class="create-secondary" type="submit" form="reference-voice-form">Save voice</button>
+                        </div>
+                    </div>
+                </details>
+                <section id="voice-design-controls" class="voice-design-controls" aria-label="VoiceDesign settings" hidden>
+                    <div class="tts-model-field">
+                        <label id="voice-preset-label" for="voice-preset-trigger">Voice preset</label>
+                        <select id="voice-preset" data-option-picker="preset" aria-labelledby="voice-preset-label" hidden>
+                            <option value="Natural">Natural</option><option value="Slow shadowing">Slow shadowing</option><option value="Young American female">Young American female</option><option value="Custom">Custom voice</option>
+                        </select>
+                    </div>
+                    <label class="create-url-label" for="voice-instruction">Voice description</label>
+                    <textarea id="voice-instruction" rows="3" maxlength="2000" placeholder="Describe the voice, accent, pace and tone you want."></textarea>
+                </section>
+            </section>
+            <footer class="create-footer"><div class="tts-form-actions"><button id="tts-load" class="create-secondary" type="button" hidden>Load model</button><button id="tts-submit" class="create-primary" type="submit" disabled>Generate audio</button></div></footer>
+        </form>
+        <form id="reference-voice-form"></form>
+        <section id="tts-result" class="tts-result" aria-labelledby="tts-result-title" hidden>
+            <span class="tts-result-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+            <p class="create-progress-kicker">TEXT TO SPEECH</p>
+            <h3 id="tts-result-title">Your audio is ready</h3>
+            <p id="tts-result-summary" class="tts-result-summary"></p>
+            <p id="tts-result-text" class="tts-result-text"></p>
+            <p id="tts-result-session" class="tts-result-session"></p>
+            <div class="tts-result-actions">
+                <a id="tts-listen" class="create-primary" href="#">Listen to audio<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>
+                <button id="tts-continue" class="create-secondary" type="button">Create more</button>
+                <button id="tts-change-model" class="create-secondary" type="button">Change model</button>
+                <button class="model-text-button" type="button" data-unload-model>Unload model</button>
+            </div>
+        </section>
+        <section id="create-progress" aria-labelledby="create-progress-title" hidden>
+            <span class="create-progress-kicker">VIDEO IMPORT</span>
+            <h3 id="create-progress-title">Preparing your video</h3>
+            <p id="create-source" class="create-source"></p>
+            <p id="create-status" role="status" aria-live="polite"></p>
+            <progress id="create-meter" max="100" aria-label="Processing progress"></progress>
+            <div id="video-activity" class="video-activity" aria-label="Video processing progress">
+                <div class="video-task" data-task="video"><strong>Video</strong><span class="video-task-state"></span><progress max="100" aria-label="Video progress" hidden></progress></div>
+                <div class="video-task" data-task="nano"><strong>Cohere Transcribe 2.0 Nano</strong><span class="video-task-state"></span><progress max="100" aria-label="English transcript progress" hidden></progress></div>
+                <div class="video-task" data-task="full" hidden><strong>Cohere Transcribe 2.0</strong><span class="video-task-state"></span><progress max="100" aria-label="English transcript progress" hidden></progress></div>
+                <div class="video-task" data-task="reference"><strong>Cohere Transcribe 2.0</strong><span class="video-task-state"></span><progress max="100" aria-label="Reference transcript progress" hidden></progress></div>
+            </div>
+            <ol class="create-steps">
+                <li data-step="0"><span>1</span>Load model</li><li data-step="1"><span>2</span>Generate speech</li><li data-step="2"><span>3</span>Save audio</li><li data-step="3"><span>4</span>Ready</li>
+            </ol>
+            <details class="create-details"><summary>Processing details</summary><pre id="create-log"></pre></details>
+            <footer class="create-footer"><span id="create-background" hidden></span><div class="create-progress-actions"><button id="create-retry" class="create-secondary" type="button" hidden>Try again</button><button id="create-reference" class="create-secondary" type="button" hidden>Run Cohere Transcribe 2.0</button><a id="create-watch" class="create-primary" hidden>Open video</a></div></footer>
+        </section>
+    </div>
+</dialog>
+<dialog id="resource-dialog" aria-labelledby="resource-title">
+    <header class="create-heading"><h2 id="resource-title">Resource packs</h2><button id="resource-close" class="create-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <div class="create-body">
+        <p id="resource-base" class="resource-panel-note" role="status" hidden></p>
+        <p id="resource-error" class="create-error" role="alert" hidden></p>
+        <div id="resource-list" class="resource-list" aria-label="Resource packs"></div>
+        <section class="resource-group" aria-labelledby="resource-cuda-title">
+            <h3 id="resource-cuda-title">NVIDIA CUDA</h3>
+            <p class="resource-panel-note">If your PC doesn’t have one of Jensen Huang’s big damn graphics cards, this section is none of your business.</p>
+            <div id="resource-cuda" class="resource-list"></div>
+        </section>
+        <p id="resource-background" class="create-note" hidden>You can close this window while the download continues.</p>
+    </div>
+</dialog>
+<dialog id="resource-delete" class="delete-dialog" aria-labelledby="resource-delete-title">
+    <h2 id="resource-delete-title">Remove this resource pack?</h2>
+    <div class="delete-video"><div class="delete-video-info"><p class="delete-video-title"></p><p class="delete-video-meta"></p></div></div>
+    <label class="delete-confirm"><input type="checkbox"><span>I understand that I’ll need to install this pack again to use it.</span></label>
+    <p class="delete-error" role="alert" hidden></p>
+    <div class="delete-actions"><button class="delete-cancel" type="button" autofocus>Cancel</button><button class="delete-forever" type="button" disabled>Remove pack</button></div>
+</dialog>
+<template id="resource-row">
+    <section class="resource-row"><div class="resource-row-copy"><h3></h3><p class="resource-description"></p><p class="resource-step" hidden></p><p class="resource-state" role="status"></p></div><div class="resource-row-actions"><button class="model-text-button resource-remove" type="button" hidden>Remove</button><button class="create-secondary resource-download" type="button">Download</button></div><progress max="100" hidden></progress></section>
+</template>
+<script src="app/catalog.js"></script>
+<script src="app/library.js" data-root="./"></script>
+<script src="app/audio.js"></script>
+<script src="app/options.js"></script>
+<script src="app/create.js"></script>
+<script src="app/resources.js"></script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%%TITLE%%</title>
+%%LIBRARY_CSS%%
+%%PLAYER_CSS%%
+<main class="watch-page">
+%%HOME_LINK%%
+<section id="viewer" aria-label="Video and bilingual transcript">
+<div id="media-slot">
+<div id="media-stage">
+<video controls controlslist="nofullscreen" playsinline preload="metadata" src="%%VIDEO%%"></video>
+<p id="fullscreen-title" aria-hidden="true">%%TITLE%%</p>
+<div id="playback-feedback" aria-hidden="true"></div>
+<div id="local-captions" hidden><p lang="en" hidden></p><p lang="vi" hidden></p></div>
+<div id="control-tip" aria-hidden="true"></div>
+<div id="transport" role="group" aria-label="Video controls" hidden>
+    <div id="timeline">
+        <canvas id="replay-activity" width="480" height="16" aria-hidden="true" hidden></canvas>
+        <div id="seek-preview" aria-hidden="true">
+            <span hidden></span>
+            <canvas width="332" height="187"></canvas>
+            <output><span class="seek-time"></span><span class="seek-chapter" hidden></span></output>
+        </div>
+        <input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Seek video" disabled>
+    </div>
+    <div class="transport-row">
+        <div class="transport-leading">
+            <button id="play-toggle" type="button" aria-keyshortcuts="K Space" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true" data-primary><path fill="currentColor" d="M5 3.4a.8.8 0 0 1 1.2-.7l14 8.6a.8.8 0 0 1 0 1.4l-14 8.6a.8.8 0 0 1-1.2-.7Z"/></svg><svg viewBox="0 0 24 24" aria-hidden="true" data-alternate><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+            <div class="volume-controls">
+                <button id="mute-toggle" type="button" aria-label="Mute" data-sound="high">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path class="speaker-body" d="M12.15 3.75 6.4 7.05C3.55 8.7 2.4 10.3 2.4 12s1.15 3.3 4 4.95l5.75 3.3a.7.7 0 0 0 1.05-.61V4.36a.7.7 0 0 0-1.05-.61Z"/>
+                        <path class="speaker-wave" pathLength="100" d="M16.5 8.3a5.2 5.2 0 0 1 0 7.4"/>
+                        <path class="speaker-wave speaker-wave-outer" pathLength="100" d="M19 5.7a8.9 8.9 0 0 1 0 12.6"/>
+                        <path class="speaker-cross" d="m16.4 9.4 5.2 5.2m0-5.2-5.2 5.2"/>
+                    </svg>
+                </button>
+                <div class="volume-slider"><input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"></div>
+            </div>
+            <button id="elapsed" type="button" aria-label="Show time remaining"><span id="elapsed-current">0:00</span><span id="elapsed-total"> / 0:00</span></button>
+            <button id="browse-toggle" type="button" aria-label="Show chapters" aria-expanded="false" aria-controls="lesson-panel" hidden><span>Chapters</span><svg viewBox="0 0 12 18" aria-hidden="true"><path d="m4 3 5 6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="transport-trailing">
+            <button type="button" disabled aria-label="Autoplay unavailable"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="3" width="22" height="18" rx="9" fill="currentColor" opacity=".31"/><circle cx="8" cy="12" r="7" fill="currentColor"/><path fill="#191919" d="M5.5 8.5h1.7v7H5.5zM8.8 8.5h1.7v7H8.8z"/></svg></button>
+            <button id="cc-toggle" type="button" aria-label="Subtitles" aria-keyshortcuts="C" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.7" y="4" width="20.6" height="16" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 10c-.7-1.2-3.7-1.3-3.7 2s3 3.2 3.7 2m7.3-4c-.7-1.2-3.7-1.3-3.7 2s3 3.2 3.7 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+            <button id="settings-toggle" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M9.3 3.2a1.6 1.6 0 0 1 1.55-1.2h2.3a1.6 1.6 0 0 1 1.55 1.2l.38 1.5 1.5.87 1.5-.42a1.6 1.6 0 0 1 1.8.74l1.15 2a1.6 1.6 0 0 1-.26 1.93l-1.08 1.12v1.74l1.08 1.12a1.6 1.6 0 0 1 .26 1.93l-1.15 2a1.6 1.6 0 0 1-1.8.74l-1.5-.42-1.5.87-.38 1.5a1.6 1.6 0 0 1-1.55 1.2h-2.3a1.6 1.6 0 0 1-1.55-1.2l-.38-1.5-1.5-.87-1.5.42a1.6 1.6 0 0 1-1.8-.74l-1.15-2a1.6 1.6 0 0 1 .26-1.93l1.08-1.12v-1.74L3.23 9.8a1.6 1.6 0 0 1-.26-1.93l1.15-2a1.6 1.6 0 0 1 1.8-.74l1.5.42 1.5-.87.38-1.5ZM12 8.4a3.4 3.4 0 1 1 0 6.8 3.4 3.4 0 0 1 0-6.8Z"/></svg><span id="quality-mark" aria-hidden="true" hidden>HD</span></button>
+            <button type="button" disabled aria-label="Miniplayer unavailable"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.7" y="4" width="20.6" height="16" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.5 7.8-3.3 3.4 3.3 3.4m7-6.8 3.3 3.4-3.3 3.4M2 17h20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button id="fullscreen" type="button" aria-label="Full screen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" data-primary><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M9 4H4v5m0-5 6 6m5 10h5v-5m0 5-6-6"/></svg><svg viewBox="0 0 24 24" aria-hidden="true" data-alternate><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M5 5l5 5m-5 0h5V5m9 14-5-5m5 0h-5v5"/></svg></button>
+        </div>
+    </div>
+</div>
+<div id="settings-menu" role="region" aria-label="Player settings" inert></div>
+<label id="media-fallback" hidden>Choose a video file <input type="file" accept="video/*"></label>
+</div>
+</div>
+<div id="lesson-sidebar">
+<section id="lesson-panel" aria-label="Video navigation">
+    <div class="lesson-panel-header">
+        <div class="lesson-tabs" aria-label="Video panels">
+            <button id="chapters-tab" type="button" aria-controls="chapter-list" aria-pressed="false" hidden>Chapters</button>
+            <button id="transcripts-tab" type="button" aria-controls="words" aria-pressed="true">Transcript</button>
+        </div>
+        <button id="lesson-panel-close" type="button" aria-label="Close lesson panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+    <div id="chapter-list" aria-label="Chapters" hidden></div>
+    <div id="words" aria-label="English–Vietnamese transcript" aria-keyshortcuts="V"></div>
+</section>
+</div>
+<header class="watch-heading">
+    <div class="watch-info">
+        <h1>%%TITLE%%</h1>
+        <div class="watch-meta-row">
+            <div id="watch-source" class="watch-source" hidden>
+                <a id="watch-channel-link" class="watch-channel-link" target="_blank" rel="noopener">
+                    <span>
+                        <span class="watch-channel-line">
+                            <span id="watch-channel" class="watch-channel"></span>
+                            <svg id="watch-verified" width="14" height="14" viewBox="0 0 16 16" role="img" aria-label="Verified channel" hidden><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="m4.7 8 2.1 2.1 4.4-4.4" fill="none" stroke="#171717" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </span>
+                        <span id="watch-subscribers" class="watch-subscribers" hidden></span>
+                    </span>
+                </a>
+                <a id="watch-subscribe" class="watch-subscribe" target="_blank" rel="noopener" hidden>Subscribe</a>
+            </div>
+            <div class="watch-stats" aria-label="Video details">
+                <span id="watch-views" hidden></span>
+                <span id="watch-date" hidden></span>
+            </div>
+        </div>
+    </div>
+</header>
+</section>
+</main>
+%%RECOMMENDATIONS%%
+<script type="application/json" id="lesson-data">%%LESSON_DATA%%</script>
+%%PLAYER_SCRIPT%%
+
+</html>
