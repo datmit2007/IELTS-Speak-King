@@ -94,7 +94,9 @@ if MACOS:
     PACKS['higgs'] = ('Higgs', 'Create audio from a WAV reference and its transcript. Runs on Apple Metal.',
                      ('higgs', 'higgs-runtime'))
     for key, files in (('cohere-runtime', COHERE_RUNTIME_FILES),
-                       ('chatterbox-runtime', ('chatterbox/tts.py',)), ('qwen-runtime', ('qwen_tts/__init__.py',))):
+                       # Perth imports pkg_resources to locate its watermark model.
+                       ('chatterbox-runtime', ('chatterbox/tts.py', 'pkg_resources/__init__.py')),
+                       ('qwen-runtime', ('qwen_tts/__init__.py',))):
         root, _, _ = COMPONENTS[key]
         COMPONENTS[key] = (root, ('bin/python3', *(f'lib/python3.12/site-packages/{file}' for file in files)), False)
     for key in ('qwen3', 'qwen3_design'):
