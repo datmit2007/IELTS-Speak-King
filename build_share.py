@@ -21,7 +21,8 @@ def build_share(home, output, include_chatgpt_voice=False):
             for name in ('IELTS Speak King.exe', 'AGENTS.md', 'index.html'):
                 archive.write(home / name, 'IELTS Speak King/' + name)
             for file in sorted(app.iterdir()):
-                if (file.is_file() and file.name not in ('catalog.js', 'higgs_metal.py', 'resource-downloads-macos.json')
+                if (file.is_file() and file.name not in ('catalog.js', 'higgs_gguf.py', 'higgs_metal.py',
+                                                        'resource-downloads-macos.json')
                         and include(file, app)):
                     archive.write(file, 'IELTS Speak King/app/' + file.name)
             archive.writestr('IELTS Speak King/app/catalog.js', 'window.listeningCatalog = [];\n')

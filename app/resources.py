@@ -352,6 +352,14 @@ class ResourceDownloads:
                     unpack(archive, unpacked)
                 else:
                     self.install_recipe(spec, scratch, unpacked, received, cache)
+                    if MACOS and part == 'higgs':
+                        if __package__:
+                            from .higgs_gguf import upgrade_studio_checkpoint
+                        else:
+                            from higgs_gguf import upgrade_studio_checkpoint
+
+                        self.update(status='installing', speed=0, step='Preparing Higgs weights for Metal…')
+                        upgrade_studio_checkpoint(unpacked / 'q4_k_m.gguf')
                 received += size
                 self.update(status='installing', received=received, speed=0, step='Checking installed files…')
                 if not component_ready(part, unpacked):

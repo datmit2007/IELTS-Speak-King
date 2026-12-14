@@ -14,7 +14,7 @@
 
 Bấm **Export ZIP** ở thẻ video hoặc trên trang xem để tải gói gồm video, trang xem offline và phụ đề đã lưu. Bạn có thể đưa ZIP lên Drive, tải về Windows hoặc Mac, giải nén rồi mở **index.html** bằng trình duyệt.
 
-Higgs dùng bản Higgs TTS 3 4B Q4_K_M với NVIDIA CUDA trên Windows và có gói Metal thử nghiệm trên Mac. Mac chạy Cohere, Chatterbox và Qwen3 bằng CPU. **Resource packs** tải các thành phần còn thiếu vào `Resource Pack/Models/` và `Runtime/`.
+Higgs dùng bản Higgs TTS 3 4B Q4_K_M với NVIDIA CUDA trên Windows và Apple Metal trên Mac. Mac chạy Cohere, Chatterbox và Qwen3 bằng CPU. **Resource packs** tải các thành phần còn thiếu vào `Resource Pack/Models/` và `Runtime/`.
 
 ## Dữ liệu trên máy
 

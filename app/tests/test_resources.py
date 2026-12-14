@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+from struct import pack
 import sys
 import tempfile
 from time import monotonic, sleep
@@ -38,6 +39,32 @@ class ResourceTests(unittest.TestCase):
         self.home = Path(self.temp.name).resolve()
         self.index = self.home / 'downloads.json'
         self.downloads = resources.ResourceDownloads(self.home, self.index)
+
+    def test_metal_higgs_upgrade_keeps_tensor_payload_and_restores_singleton_dimensions(self):
+        from higgs_gguf import upgrade_studio_checkpoint
+
+        def field(value):
+            return pack('<Q', len(value)) + value
+
+        metadata = b''.join((
+            field(b'general.architecture') + pack('<I', 8) + field(b'higgs_tts'),
+            field(b'general.name') + pack('<I', 8) + field(b'higgs_audio_v3_tts_4b'),
+            field(b'audiocpp.tensor_container') + pack('<I', 8) + field(b'gguf'),
+            field(b'audiocpp.format_version') + pack('<II', 4, 1),
+            field(b'audiocpp.tensor_names') + pack('<IIQ', 9, 8, 1) + field(b'test'),
+            field(b'audiocpp.tensor_ranks') + pack('<IIQi', 9, 5, 1, 3),
+        ))
+        descriptor = field(b'test') + pack('<IQQIQ', 2, 1, 512, 0, 0)
+        header = b'GGUF' + pack('<IQQ', 3, 1, 6) + metadata + descriptor
+        weights = b'\x12\x34\x56\x78' * 512
+        checkpoint = self.home / 'q4_k_m.gguf'
+        checkpoint.write_bytes(header + bytes(-len(header) % 32) + weights)
+
+        upgrade_studio_checkpoint(checkpoint)
+
+        shapes = field(b'audiocpp.tensor_shapes') + pack('<IIQqqq', 9, 11, 3, 1, 512, 1)
+        expected_header = b'GGUF' + pack('<IQQ', 3, 1, 7) + metadata + shapes + descriptor
+        self.assertEqual(checkpoint.read_bytes(), expected_header + bytes(-len(expected_header) % 32) + weights)
 
     def put_files(self, part):
         location = self.home / resources.COMPONENTS[part][0]
