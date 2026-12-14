@@ -1,5 +1,6 @@
 """Installed resource checks and downloads for desktop packs."""
 
+from functools import lru_cache
 from hashlib import file_digest, sha256
 from http.client import HTTPException
 import json
@@ -109,6 +110,43 @@ def has_files(root, files):
         return False
 
 
+FFMPEG = tool_name('ffmpeg')
+DEFAULT_INDEX = Path(__file__).with_name('resource-downloads-macos.json' if MACOS else 'resource-downloads.json')
+
+
+def ffmpeg_asset(recipe):
+    return next((item for item in recipe.get('files', [])
+                 if item.get('name') == FFMPEG or FFMPEG in item.get('extract', [])), None)
+
+
+@lru_cache(maxsize=1)
+def default_ffmpeg_hash():
+    return ffmpeg_hash(read_index(DEFAULT_INDEX).get('tools', {}))
+
+
+def ffmpeg_hash(recipe):
+    asset = ffmpeg_asset(recipe)
+    if asset:
+        return asset.get('ffmpeg_sha256') if asset.get('extract') else asset.get('sha256')
+
+
+@lru_cache(maxsize=8)
+def binary_digest(path, stat_key):
+    # Resource status is polled frequently. Recheck after replacement or modification.
+    with path.open('rb') as stream:
+        return file_digest(stream, 'sha256').hexdigest()
+
+
+def ffmpeg_ready(root, expected):
+    path = root / FFMPEG
+    try:
+        info = path.stat()
+        key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return info.st_size > 0 and path.is_file() and (not expected or binary_digest(path, key) == expected)
+    except OSError:
+        return False
+
+
 def component_ready(key, root):
     _, files, snapshot = COMPONENTS[key]
     if snapshot:
@@ -130,7 +168,7 @@ def reference_available(home):
     return all(installed_component(home, key) for key in ('cohere', 'cohere-runtime'))
 
 
-def base_status(home, mode='nano'):
+def base_status(home, mode='nano', *, tools=None):
     if home is None:
         return dict(video=True, url=True, missing=[])
     missing = []
@@ -140,7 +178,8 @@ def base_status(home, mode='nano'):
         missing.append('Cohere Transcribe 2.0')
     if not installed_component(home, 'cohere-runtime'):
         missing.append('Cohere runtime')
-    if not has_files(home / TOOLS_ROOT, (tool_name('ffmpeg'),)):
+    expected = default_ffmpeg_hash() if tools is None else ffmpeg_hash(tools)
+    if not ffmpeg_ready(home / TOOLS_ROOT, expected):
         missing.append('FFmpeg')
     video = not missing
     for name in ('yt-dlp', 'Deno', 'ffprobe'):
@@ -193,7 +232,7 @@ class ResourceDownloads:
         self.home = home
         default = Path(__file__).with_name('resource-downloads.json')
         self.shared_index = default if index is None and MACOS else None
-        self.index = index or (default.with_name('resource-downloads-macos.json') if MACOS else default)
+        self.index = index or DEFAULT_INDEX
         self.lock = Lock()
         self.current = None
 
@@ -207,11 +246,23 @@ class ResourceDownloads:
         if self.shared_index is not None:
             shared = read_index(self.shared_index)
             entries = {**{key: shared[key] for key in SHARED_MODEL_DOWNLOADS if key in shared}, **entries}
-        return {key: entry for key, entry in entries.items() if key in COMPONENTS and isinstance(entry, dict)
+        sources = {key: entry for key, entry in entries.items() if key in COMPONENTS and isinstance(entry, dict)
                 and (valid_asset(entry) or (recipe_assets(entry) and all(valid_asset(asset) for asset in recipe_assets(entry))))}
 
-    def missing_components(self, key):
-        return [part for part in PACKS[key][2] if self.home is None or not installed_component(self.home, part)]
+        # Repair just FFmpeg if the other tools are already present.
+        asset = ffmpeg_asset(sources.get('tools', {}))
+        if asset and has_files(self.home / TOOLS_ROOT, TOOL_FILES[1:]):
+            if asset.get('extract'):
+                asset = {**asset, 'extract': [FFMPEG]}
+            sources['tools'] = dict(files=[asset], repair_ffmpeg=True)
+        return sources
+
+    def ready(self, part, spec):
+        return (self.home is not None and installed_component(self.home, part)
+                and (part != 'tools' or ffmpeg_ready(self.home / TOOLS_ROOT, ffmpeg_hash(spec))))
+
+    def missing_components(self, key, sources):
+        return [part for part in PACKS[key][2] if not self.ready(part, sources.get(part, {}))]
 
     def snapshot(self):
         with self.lock:
@@ -223,7 +274,7 @@ class ResourceDownloads:
         sources = self.sources()
         packs = []
         for key, (name, description, components) in PACKS.items():
-            missing = self.missing_components(key)
+            missing = self.missing_components(key, sources)
             partial = bool(missing and self.home and (
                 len(missing) < len(components) or any((self.home / COMPONENTS[part][0]).exists() for part in missing)))
             downloadable = bool(missing) and all(part in sources for part in missing)
@@ -236,7 +287,7 @@ class ResourceDownloads:
                               if downloadable else None,
                               cached_bytes=sum(cached_size(self.cache(part), sources[part]) for part in missing)
                               if downloadable else 0))
-        return dict(base=base_status(self.home), packs=packs, download=download)
+        return dict(base=base_status(self.home, tools=sources.get('tools', {})), packs=packs, download=download)
 
     def start(self, key):
         if not isinstance(key, str) or key not in PACKS:
@@ -244,8 +295,8 @@ class ResourceDownloads:
         with self.lock:
             if self.current and self.current['status'] in BUSY_STATES:
                 raise BlockingIOError('Another resource operation is in progress.')
-            missing = self.missing_components(key)
             sources = self.sources()
+            missing = self.missing_components(key, sources)
             if not missing:
                 return
             if any(part not in sources for part in missing):
@@ -327,7 +378,7 @@ class ResourceDownloads:
         for part in missing:
             spec = sources[part]
             size = recipe_size(spec)
-            if installed_component(self.home, part):
+            if self.ready(part, spec):
                 received += size
                 continue
             self.update(status='downloading', received=received, speed=0)
@@ -362,9 +413,14 @@ class ResourceDownloads:
                         upgrade_studio_checkpoint(unpacked / 'q4_k_m.gguf')
                 received += size
                 self.update(status='installing', received=received, speed=0, step='Checking installed files…')
-                if not component_ready(part, unpacked):
+                if part == 'tools' and not ffmpeg_ready(unpacked, ffmpeg_hash(spec)):
+                    raise ValueError('FFmpeg failed its checksum. Retry the download.')
+                if part == 'tools' and spec.get('repair_ffmpeg'):
+                    (unpacked / FFMPEG).replace(target / FFMPEG)
+                elif not component_ready(part, unpacked):
                     raise ValueError('The downloaded pack is missing required files.')
-                install_component(unpacked, target, scratch / 'old')
+                else:
+                    install_component(unpacked, target, scratch / 'old')
                 if cache.is_dir():
                     for asset in cache.iterdir():
                         asset.unlink()

@@ -133,6 +133,52 @@ class ResourceTests(unittest.TestCase):
         self.assertTrue(self.pack('qwen3')['available'])
         self.assertTrue(self.pack('qwen3_design')['available'])
 
+    def test_ffmpeg_repair_preserves_models_runtime_and_other_tools(self):
+        for key in ('default', 'reference', 'chatterbox'):
+            for part in resources.PACKS[key][2]:
+                self.put_files(part)
+        tools = self.home / resources.TOOLS_ROOT
+        binary = tools / resources.FFMPEG
+        other_files = {p: (p.stat(), p.read_bytes()) for p in self.home.rglob('*') if p.is_file() and p != binary}
+
+        class Response(BytesIO):
+            def geturl(self):
+                return 'https://example.invalid/ffmpeg'
+
+        for zipped in (False, True):
+            with self.subTest(zipped=zipped):
+                data = b'newfile'  # Same length as the stale fixture.
+                binary.write_bytes(b'fixture')
+                probe = resources.tool_name('ffprobe')
+                body = archive({resources.FFMPEG: data, probe: b'changed'}) if zipped else data
+                asset = dict(name='tools.zip' if zipped else resources.FFMPEG, executable=True,
+                             url='https://example.invalid/ffmpeg', bytes=len(body), sha256=sha256(body).hexdigest())
+                if zipped:
+                    asset.update(extract=[resources.FFMPEG, probe], ffmpeg_sha256=sha256(data).hexdigest())
+                extra = dict(name='deno', url='https://example.invalid/deno', bytes=1, sha256='0' * 64)
+                self.index.write_text(json.dumps({'tools': {'files': [extra, asset]}}))
+                self.assertEqual(self.downloads.snapshot()['base']['missing'], ['FFmpeg'])
+                self.assertEqual(self.pack('reference')['bytes'], len(body))
+                self.assertTrue(self.pack('default')['downloadable'])
+                self.assertTrue(self.pack('chatterbox')['available'])
+                with patch.object(resources, 'urlopen', return_value=Response(b'x' * len(body))):
+                    self.downloads.start('reference')
+                    self.assertEqual(self.transfer()['status'], 'error')
+                self.assertEqual(binary.read_bytes(), b'fixture')
+                with patch.object(resources, 'urlopen', return_value=Response(body)) as request:
+                    self.downloads.start('default')
+                    result = self.transfer()
+                    self.assertEqual(result['status'], 'complete', result)
+                    self.downloads.start('reference')
+                    request.assert_called_once_with(asset['url'], timeout=30)
+                self.assertTrue(self.pack('reference')['available'])
+                self.assertTrue(self.downloads.snapshot()['base']['url'])
+                self.assertEqual(binary.read_bytes(), data)
+                for path, (before, content) in other_files.items():
+                    self.assertEqual(path.stat().st_ino, before.st_ino)
+                    self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+                    self.assertEqual(path.read_bytes(), content)
+
     def test_failed_component_preserves_prior_install_and_can_be_retried(self):
         self.put_files('tools')
         model = archive(component_files('cohere'))
@@ -203,7 +249,7 @@ class ResourceTests(unittest.TestCase):
         self.put_files('cohere')
         self.downloads.remove('default')
         self.assertTrue(self.pack('reference')['available'])
-        self.assertTrue(resources.base_status(self.home, 'full')['url'])
+        self.assertTrue(resources.base_status(self.home, 'full', tools={})['url'])
         self.assertFalse(resources.base_status(self.home, 'nano')['video'])
         self.assertFalse(resources.base_status(self.home, 'both')['video'])
         self.downloads.remove('reference')
@@ -235,7 +281,7 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(transfer['status'], 'complete')
         self.assertEqual(transfer['received'], sum(map(len, payloads.values())))
         self.assertEqual(request.call_count, len(payloads))
-        self.assertTrue(resources.base_status(self.home)['url'])
+        self.assertTrue(self.downloads.snapshot()['base']['url'])
         self.downloads.remove('default')
         self.assertFalse(self.pack('default')['available'])
         self.assertTrue(self.pack('default')['downloadable'])
