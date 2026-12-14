@@ -940,6 +940,13 @@ body.viewer-expanded { overflow: hidden; }
         calc(var(--outline-radius) * 0.866) calc(var(--outline-radius) * -0.5) #000,
         calc(var(--outline-radius) * 0.9659) calc(var(--outline-radius) * -0.2588) #000;
 }
+/* WebKit can omit the shadow ring. Draw the stroke behind the white fill instead. */
+@supports (font: -apple-system-body) {
+    #local-captions p[lang="en"] {
+        -webkit-text-stroke: max(2.4px, .13em) #000;
+        text-shadow: none;
+    }
+}
 #local-captions p[lang="vi"] { color: #ffe6a6; font-weight: 500; }
 #local-captions p[lang="en"]:not([hidden]) + p[lang="vi"] {
     margin-top: .24em;
