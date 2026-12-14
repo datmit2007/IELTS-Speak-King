@@ -100,6 +100,13 @@
         const result = event.data.slice(prefix.length);
         status.textContent = result === 'ok' ? 'TXT saved.' : result === 'cancel' ? '' : 'Could not save the TXT file.';
     });
+    const macSave = window.webkit?.messageHandlers?.speakKingSaveText;
+    if (macSave) {
+        window.speakKingSavedText = (id, result) => {
+            if (id !== current?.id) return;
+            status.textContent = result === 'ok' ? 'TXT saved.' : result === 'cancel' ? '' : 'Could not save the TXT file.';
+        };
+    }
     save.addEventListener('click', async () => {
         status.textContent = '';
         const item = current;
@@ -108,6 +115,10 @@
             return;
         }
         const suggestedName = item.name.replace(/\.[^.]+$/, '') + '.txt';
+        if (macSave) {
+            macSave.postMessage({id:item.id, name:suggestedName, text:item.text});
+            return;
+        }
         const blob = new Blob([item.text], {type:'text/plain;charset=utf-8'});
         try {
             if (window.showSaveFilePicker) {

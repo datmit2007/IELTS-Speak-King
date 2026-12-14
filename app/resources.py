@@ -37,6 +37,9 @@ QWEN_FILES = ('config.json', 'generation_config.json', 'model.safetensors', 'pre
               'speech_tokenizer/configuration.json', 'speech_tokenizer/model.safetensors',
               'speech_tokenizer/preprocessor_config.json')
 
+SHARED_MODEL_DOWNLOADS = ('cohere-nano', 'cohere', 'chatterbox', 'qwen3', 'qwen3_design', 'higgs')
+HIGGS_METAL_LIBRARY = 'libaudiocpp.0.1.0.dylib'
+
 # The archive for each component contains files relative to its destination.
 COMPONENTS = {
     'cohere-nano': (MODEL_ROOT / COHERE_MODELS['nano'], COHERE_FILES, False),
@@ -53,13 +56,16 @@ COMPONENTS = {
     'qwen3': (QWEN_HUB / 'models--Qwen--Qwen3-TTS-12Hz-1.7B-Base', QWEN_FILES, True),
     'qwen3_design': (QWEN_HUB / 'models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign', QWEN_FILES, True),
 }
-if WINDOWS:
+if WINDOWS or MACOS:
     COMPONENTS['higgs'] = (MODEL_ROOT / HIGGS_DIRECTORY,
                            ('q4_k_m.gguf', 'config.json', 'tokenizer.json', 'tokenizer_config.json',
                             'chat_template.jinja', 'higgs_audio_v2_tokenizer_config.json'), False)
+if WINDOWS:
     COMPONENTS['higgs-runtime'] = (Path('Runtime/higgs'),
                                    ('audiocpp_engine.dll', 'cublas64_13.dll', 'cublasLt64_13.dll',
                                     'MSVCP140.dll', 'VCOMP140.DLL', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll'), False)
+elif MACOS:
+    COMPONENTS['higgs-runtime'] = (Path('Runtime/higgs'), (HIGGS_METAL_LIBRARY,), False)
 PACKS = {
     'default': ('Cohere Transcribe 2.0 Nano', 'Create the first transcript. Includes yt-dlp, FFmpeg and Deno.',
                 ('cohere-nano', 'tools', 'cohere-runtime')),
@@ -84,6 +90,8 @@ SHARED_COMPONENTS = {
 BUSY_STATES = ('downloading', 'installing', 'removing')
 
 if MACOS:
+    PACKS['higgs'] = ('Higgs', 'Create audio from a WAV reference and its transcript. Runs on Apple Metal.',
+                     ('higgs', 'higgs-runtime'))
     for key, files in (('cohere-runtime', COHERE_RUNTIME_FILES),
                        ('chatterbox-runtime', ('chatterbox/tts.py',)), ('qwen-runtime', ('qwen_tts/__init__.py',))):
         root, _, _ = COMPONENTS[key]
@@ -183,7 +191,9 @@ def cached_size(cache, recipe):
 class ResourceDownloads:
     def __init__(self, home, index=None):
         self.home = home
-        self.index = index or Path(__file__).with_name('resource-downloads-macos.json' if MACOS else 'resource-downloads.json')
+        default = Path(__file__).with_name('resource-downloads.json')
+        self.shared_index = default if index is None and MACOS else None
+        self.index = index or (default.with_name('resource-downloads-macos.json') if MACOS else default)
         self.lock = Lock()
         self.current = None
 
@@ -193,12 +203,10 @@ class ResourceDownloads:
     def sources(self):
         if self.home is None:
             return {}
-        try:
-            entries = json.loads(self.index.read_text(encoding='utf-8'))
-            if not isinstance(entries, dict):
-                return {}
-        except (OSError, ValueError):
-            return {}
+        entries = read_index(self.index)
+        if self.shared_index is not None:
+            shared = read_index(self.shared_index)
+            entries = {**{key: shared[key] for key in SHARED_MODEL_DOWNLOADS if key in shared}, **entries}
         return {key: entry for key, entry in entries.items() if key in COMPONENTS and isinstance(entry, dict)
                 and (valid_asset(entry) or (recipe_assets(entry) and all(valid_asset(asset) for asset in recipe_assets(entry))))}
 
@@ -482,6 +490,14 @@ class ResourceDownloads:
         if not valid:
             partial.unlink()
             raise ValueError('The download failed its checksum. Retry the download.')
+
+
+def read_index(path):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def run_python(runtime, arguments, scratch):

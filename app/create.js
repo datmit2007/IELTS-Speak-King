@@ -546,7 +546,7 @@
         fileInput.setAttribute('aria-label', plain ? 'Select audio or video' : 'Select a video');
         drop.querySelector('.create-file-button').textContent = plain ? 'Select file' : 'Select video';
         submit.textContent = plain ? 'Transcribe' : 'Add video';
-        if (file && (plain ? file.native : audioFile.test(file.name))) {
+        if (file && (file.native || (!plain && audioFile.test(file.name)))) {
             fileInput.value = '';
             file = null;
         }
@@ -610,11 +610,10 @@
     }
     if (macVideo) {
         fileInput.addEventListener('click', event => {
-            if (textOnly()) return;
             event.preventDefault();
-            if (!busy()) macVideo.postMessage('select');
+            if (!busy()) macVideo.postMessage({action:'select', textOnly:textOnly()});
         });
-        window.speakKingSelectedVideo = selected => selected.error ? showError(selected.error) : selectFile(selected);
+        window.speakKingSelectedVideo = selected => selected?.error ? showError(selected.error) : selectFile(selected);
     }
     urlInput.addEventListener('input', () => {
         if (urlInput.value.trim()) {
@@ -826,7 +825,8 @@
             const timeout = setTimeout(() => finish({error:'The app did not respond to the file request.'}), 8000);
             window.speakKingImportResult = finish;
             try {
-                if (selected.native) macVideo.postMessage('move');
+                if (selected.native) macVideo.postMessage({action:'import', mode:selection,
+                    language:language.value, textOnly:textOnly(), hevcTags});
                 else {
                     const action = textOnly() ? 'transcribe' : 'import-video';
                     const message = 'speak-king:' + action + ':' + selection + ':' + language.value;

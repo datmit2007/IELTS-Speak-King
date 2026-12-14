@@ -951,18 +951,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=PORT)
     parser.add_argument('--no-open', action='store_true')
+    parser.add_argument('--ready-file', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     origin = f'http://127.0.0.1:{args.port}'
     # Reopening the app reuses the same server and ongoing job.
-    try:
-        with urlopen(origin + '/api/health', timeout=2) as response:
-            existing = json.load(response)
-        if existing == {'app': APP_ID, 'root': str(app_home(ROOT))}:
-            if not args.no_open:
-                webbrowser.open(origin + '/')
-            return
-    except (OSError, ValueError):
-        pass
+    if args.ready_file is None:
+        try:
+            with urlopen(origin + '/api/health', timeout=2) as response:
+                existing = json.load(response)
+            if existing == {'app': APP_ID, 'root': str(app_home(ROOT))}:
+                if not args.no_open:
+                    webbrowser.open(origin + '/')
+                return
+        except (OSError, ValueError):
+            pass
     jobs = Jobs()
     if INSTALL_ROOT and not catalog_path(ROOT).is_file():
         from workflow import refresh_library
@@ -970,15 +972,20 @@ def main():
     try:
         server = LocalServer(('127.0.0.1', args.port), jobs)
     except OSError:
-        # Another launch may have won the bind while we were checking.
-        with urlopen(origin + '/api/health', timeout=2) as response:
-            if json.load(response) != {'app': APP_ID, 'root': str(app_home(ROOT))}:
-                raise RuntimeError(f'Port {args.port} is already in use.') from None
-        if not args.no_open:
-            webbrowser.open(origin + '/')
-        return
+        if args.ready_file is not None:
+            server = LocalServer(('127.0.0.1', 0), jobs)
+        else:
+            # Another launch may have won the bind while we were checking.
+            with urlopen(origin + '/api/health', timeout=2) as response:
+                if json.load(response) != {'app': APP_ID, 'root': str(app_home(ROOT))}:
+                    raise RuntimeError(f'Port {args.port} is already in use.') from None
+            if not args.no_open:
+                webbrowser.open(origin + '/')
+            return
+    if args.ready_file is not None:
+        args.ready_file.write_text(server.origin, encoding='ascii')
     if not args.no_open:
-        threading.Thread(target=lambda: webbrowser.open(origin + '/'), daemon=True).start()
+        threading.Thread(target=lambda: webbrowser.open(server.origin + '/'), daemon=True).start()
     if MACOS and os.environ.get('SPEAK_KING_MAC_LAUNCHER') == str(os.getppid()) and os.getpgrp() == os.getpid():
         parent = os.getppid()
 

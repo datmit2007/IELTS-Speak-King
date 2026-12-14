@@ -1,0 +1,59 @@
+name: Desktop packages
+
+on:
+  push:
+    branches: [main, macos-desktop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Test shared application
+        shell: pwsh
+        run: |
+          python -m pip install filelock==3.32.3
+          python -B -m unittest discover -s app/tests -v
+      - name: Build and smoke-test Windows
+        shell: pwsh
+        run: |
+          $env:SPEAK_KING_BUILD_PYTHON = (Get-Command python).Source
+          ./Build-Desktop.ps1 -RefreshRuntimes
+          $app = Start-Process -FilePath (Join-Path $PWD 'IELTS Speak King.exe') -ArgumentList '--smoke' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "Windows smoke check failed ($($app.ExitCode))." }
+          python -B build_share.py --output "Share/IELTS-Speak-King-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IELTS-Speak-King-windows-x64
+          path: Share/IELTS-Speak-King-windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Test shared application
+        run: |
+          python -m pip install filelock==3.32.3
+          python -B -m unittest discover -s app/tests -v
+      - name: Build and smoke-test macOS
+        run: python -B macos/build.py --output Share/IELTS-Speak-King-macos-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IELTS-Speak-King-macos-arm64
+          path: Share/IELTS-Speak-King-macos-arm64.dmg
+          if-no-files-found: error

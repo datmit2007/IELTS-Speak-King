@@ -344,12 +344,14 @@
         function setVideoFullscreen(enabled) {
             if (document.body.classList.contains('video-fullscreen') === enabled) return;
             document.body.classList.toggle('video-fullscreen', enabled);
-            if (window.speakKingDesktop)
-                window.chrome.webview.postMessage('speak-king:fullscreen:' + (enabled ? 'enter' : 'exit'));
+            if (window.speakKingDesktop) {
+                window.chrome?.webview?.postMessage('speak-king:fullscreen:' + (enabled ? 'enter' : 'exit'));
+                window.webkit?.messageHandlers?.speakKingWindow?.postMessage(enabled);
+            }
         }
         function setCaptionAmbient(colors = []) {
             if (window.speakKingDesktop)
-                window.chrome.webview.postMessage('speak-king:ambient:' + colors.join(','));
+                window.chrome?.webview?.postMessage('speak-king:ambient:' + colors.join(','));
         }
         window.addEventListener('pagehide', () => setVideoFullscreen(false));
         window.addEventListener('message', event => {

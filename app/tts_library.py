@@ -8,7 +8,7 @@ import tempfile
 import uuid
 import wave
 
-from app_paths import HIGGS_DIRECTORY, INSTALL_ROOT, SOURCE_ROOT, TTS_ROOT, WINDOWS, app_home, projects_path, tts_python
+from app_paths import HIGGS_DIRECTORY, INSTALL_ROOT, MACOS, SOURCE_ROOT, TTS_ROOT, WINDOWS, app_home, projects_path, tts_python
 from resources import COMPONENTS, MODEL_ROOT, component_ready, installed_component
 
 ROOT = SOURCE_ROOT
@@ -21,7 +21,7 @@ MODELS = {
     'chatterbox': ('Chatterbox', 'Chatterbox'),
     'qwen3': ('Qwen3', 'QwenTTS'),
     'qwen3_design': ('Qwen3 VoiceDesign', 'QwenTTS'),
-    **({'higgs': ('Higgs', HIGGS_DIRECTORY)} if WINDOWS else {}),
+    **({'higgs': ('Higgs', HIGGS_DIRECTORY)} if WINDOWS or MACOS else {}),
 }
 VOICE_PRESETS = {
     'Natural': 'A young adult male voice with a warm, clear tone and a standard American English accent. Speak naturally, like a relaxed conversation with a friend.',

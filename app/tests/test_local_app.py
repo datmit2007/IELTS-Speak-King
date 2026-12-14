@@ -21,7 +21,7 @@ import tts_worker
 class LocalAppTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.patch = patch.object(app, 'ROOT', self.root)
         self.patch.start()
         (self.root / 'app').mkdir()

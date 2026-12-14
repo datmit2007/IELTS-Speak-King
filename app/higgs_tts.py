@@ -1,4 +1,4 @@
-"""Run the Windows Higgs Studio engine from the app's resource pack."""
+"""Run Higgs from the app's resource pack."""
 import atexit
 from array import array
 import ctypes as ffi
@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
 
-from app_paths import app_home
+from app_paths import MACOS, app_home
 from resources import COMPONENTS, installed_component
 
 
@@ -47,6 +47,10 @@ def load_higgs(reference_conditioning):
 
     runtime = home / COMPONENTS['higgs-runtime'][0]
     model = home / COMPONENTS['higgs'][0] / 'q4_k_m.gguf'
+    if MACOS:
+        from higgs_metal import load_metal
+
+        return load_metal(runtime, model, reference_conditioning)
     handle_type, string = ffi.c_void_p, ffi.c_char_p
     result_type = ffi.POINTER(AudioResult)
     directory = os.add_dll_directory(str(runtime))
