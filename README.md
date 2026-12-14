@@ -12,6 +12,8 @@
 
 Ở chế độ **Video** trên desktop, video gốc được chuyển vào thư viện sau khi bài sẵn sàng. Khi nhập từ trình duyệt, app lưu một bản sao. Trong player, bấm mốc hoặc từng từ để tua. **T** ẩn hoặc hiện transcript, và **CC** chuyển sang phụ đề ngang.
 
+App tách âm thanh từ video gốc để bắt đầu nhận dạng trong lúc chuẩn bị video. Trên Mac, app giữ WebM 8-bit khi trình phát hỗ trợ cả hình và tiếng. Nếu phải mã hóa lại, app thử VideoToolbox trước và dùng libx264 khi cần. Bài mở sau khi cả video và bản chép chính đã sẵn sàng.
+
 Bấm **Export ZIP** ở thẻ video hoặc trên trang xem để tải gói gồm video, trang xem offline và phụ đề đã lưu. Bạn có thể đưa ZIP lên Drive, tải về Windows hoặc Mac, giải nén rồi mở **index.html** bằng trình duyệt.
 
 Higgs dùng bản Higgs TTS 3 4B Q4_K_M với NVIDIA CUDA trên Windows và Apple Metal trên Mac. Mac chạy Cohere, Chatterbox và Qwen3 bằng CPU. **Resource packs** tải các thành phần còn thiếu vào `Resource Pack/Models/` và `Runtime/`.

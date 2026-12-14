@@ -20,7 +20,7 @@ from urllib.request import urlopen
 import uuid
 import webbrowser
 
-from app_paths import ASR_MODES, INSTALL_ROOT, MACOS, SOURCE_ROOT, app_home, catalog_path, projects_path, state_path
+from app_paths import ASR_MODES, WEBM_CODECS, INSTALL_ROOT, MACOS, SOURCE_ROOT, app_home, catalog_path, projects_path, state_path
 from resources import ResourceDownloads, base_status, reference_available
 import tts_library
 from tts_session import TTSSession
@@ -158,7 +158,7 @@ class Jobs:
                 self.update(stopping=True)
             return self.snapshot()
 
-    def reserve(self, name, uploading=False, kind='asr', asr_mode='both', language=None, hevc_tags=()):
+    def reserve(self, name, uploading=False, kind='asr', asr_mode='both', language=None, hevc_tags=(), webm_codecs=()):
         with self.lock:
             if self.job and self.job['status'] in ('uploading', 'running'):
                 raise BusyError('Another item is being processed. Please wait for it to finish.')
@@ -168,6 +168,8 @@ class Jobs:
             if kind in ('asr', 'text'):
                 self.job['asr_mode'] = asr_mode
                 self.job['language'] = language or ('auto' if kind == 'text' else 'en')
+            if kind == 'asr' and webm_codecs:
+                self.job['webm_codecs'] = webm_codecs
             if kind == 'asr' and hevc_tags:
                 self.job['hevc_tags'] = hevc_tags
             if kind == 'text':
@@ -213,6 +215,8 @@ class Jobs:
             return
         elif line.startswith('[4/4]'):
             changes['stage'] = 'rendering'
+        elif line == 'Video: prepared':
+            changes['video_stage'] = 'prepared'
         elif line.startswith('[3/4]') or line.startswith('Video: ready'):
             changes['stage'] = ASR_MODES[mode]
         elif 'Extracting audio' in line:
@@ -227,7 +231,11 @@ class Jobs:
             lane = stage if stage in ASR_LANES else 'video'
             snapshot = self.snapshot()
             percentages = dict(snapshot.get('percentages', {}))
-            if match or stage != snapshot['stage']:
+            if lane == 'video':
+                changes['video_stage'] = stage
+                if stage == 'preparing' and snapshot['stage'] in ('nano', 'full'):
+                    changes.pop('stage')
+            if match or stage != (snapshot.get('video_stage') if lane == 'video' else snapshot['stage']):
                 percentages[lane] = min(100, float(match[1])) if match else None
                 changes['percentages'] = percentages
         self.update(persist='lesson' in changes or 'audio_ids' in changes, **changes)
@@ -290,6 +298,8 @@ class Jobs:
                 command.extend(('--text-output', str(text_output), '--language', job['language']))
             elif job['kind'] == 'asr':
                 command.extend(('--language', job.get('language', 'en')))
+                for codec in job.get('webm_codecs', ()):
+                    command.extend(('--webm-codec', codec))
                 for tag in job.get('hevc_tags', ()):
                     command.extend(('--hevc-tag', tag))
             with log.open('w', encoding='utf-8') as output:
@@ -492,6 +502,11 @@ class LocalServer(ThreadingHTTPServer):
     def resource_state(self):
         return {**self.resources.snapshot(), 'models': tts_library.model_options(),
                 'asr_modes': {mode: base_status(INSTALL_ROOT, mode) for mode in ASR_MODES}}
+
+
+def supported_webm(value):
+    pairs = value.split(',') if isinstance(value, str) else ()
+    return [codec for codec in WEBM_CODECS if codec in pairs]
 
 
 def supported_hevc_tags(value):
@@ -818,7 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.jobs.lock:
                     mode = video_mode(data.get('asr_mode'), 'url')
                     job = self.server.jobs.reserve(url, asr_mode=mode, language=video_language(data.get('language')),
-                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')))
+                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')),
+                                                   webm_codecs=supported_webm(data.get('webm_codecs')))
                 self.server.jobs.start(url)
                 return self.json(202, {'job': job})
             if parsed.path == '/api/create/reference':
@@ -870,7 +886,8 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.jobs.lock:
                     mode = video_mode(data.get('asr_mode'), 'video')
                     job = self.server.jobs.reserve(path.name, asr_mode=mode, language=video_language(data.get('language')),
-                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')))
+                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')),
+                                                   webm_codecs=supported_webm(data.get('webm_codecs')))
                     self.server.jobs.start(path, source_stamp=stamp)
                 return self.json(202, {'job': self.server.jobs.snapshot()})
             if parsed.path in ('/api/create/video', '/api/create/text'):
@@ -893,7 +910,8 @@ class Handler(BaseHTTPRequestHandler):
                             mode = video_mode(selection, 'video')
                             job = self.server.jobs.reserve(name, uploading=True, asr_mode=mode,
                                                            language=video_language(query.get('language', [None])[0]),
-                                                           hevc_tags=supported_hevc_tags(query.get('hevc_tags', [''])[0]))
+                                                           hevc_tags=supported_hevc_tags(query.get('hevc_tags', [''])[0]),
+                                                           webm_codecs=supported_webm(query.get('webm_codecs', [''])[0]))
                     except ValueError as error:
                         return self.reject_post(400, str(error))
                 folder = self.server.jobs.directory / job['id']

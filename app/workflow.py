@@ -1,6 +1,7 @@
 import argparse
 import base64
 from colorsys import rgb_to_hsv
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from errno import EXDEV
@@ -19,7 +20,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from app_paths import (ASR_MODELS_ROOT, ASR_MODES, COHERE_MODELS, INSTALL_ROOT, MACOS, PYTHON_EXECUTABLE, SOURCE_ROOT, TOOLS_ROOT,
+from app_paths import (ASR_MODELS_ROOT, ASR_MODES, WEBM_CODECS, COHERE_MODELS, INSTALL_ROOT, MACOS, PYTHON_EXECUTABLE, SOURCE_ROOT, TOOLS_ROOT,
                        catalog_path, projects_path, state_path, tool_name)
 from resources import reference_available
 
@@ -60,7 +61,9 @@ def progress_line(label, current, total, speed=''):
         processed += f' / {media_time(total)} ({percent:5.1f}%)'
     if speed and speed != 'N/A':
         processed += f' | {speed}'
-    print(f'\r{label}: {processed:<44}', end='', flush=True)
+    # Write each progress event in one call. The worker and FFmpeg share the log pipe.
+    sys.stdout.write(f'{label}: {processed}\n')
+    sys.stdout.flush()
 
 
 TOOL_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if INSTALL_ROOT else 0
@@ -135,12 +138,16 @@ def run_tool(command, *, capture_output=False, check=False, timeout=None, **opti
     return result
 
 
-def run_ffmpeg(command, label, duration):
+def run_ffmpeg(command, label, duration, *, cancel=None):
     print(f'{label} ...', flush=True)
     current = 0.0
     speed = ''
     with control.process(command, stdout=subprocess.PIPE, text=True, errors='replace') as process:
         for line in process.stdout:
+            if cancel is not None and cancel.is_set():
+                process.kill()
+                process.wait()
+                return
             key, _, value = line.rstrip().partition('=')
             if key == 'out_time_us' and value.lstrip('-').isdigit():
                 current = max(0.0, int(value) / 1_000_000)
@@ -162,7 +169,8 @@ def find_ffmpeg():
     return shutil.which('ffmpeg') or next(FFMPEG_BIN.glob('ffmpeg*.exe'), None) or (bundled if bundled.is_file() else None)
 
 
-def convert(source, folder, wave, *, importing, hevc_tags=()):
+def convert(source, folder, wave, *, importing, hevc_tags=(), webm_codecs=()):
+    """Extract audio and return the playback path plus optional deferred video work."""
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         raise FileNotFoundError('FFmpeg was not found.')
@@ -176,7 +184,10 @@ def convert(source, folder, wave, *, importing, hevc_tags=()):
     audio_tracks = re.findall(r'^\s+Stream .*? Audio:\s*(\w+)', probe, re.M)
     if not video_tracks or not audio_tracks:
         raise ValueError('The input needs a video track and an audio track.')
-    webm_passthrough = (not MACOS and source.suffix.lower() == '.webm'
+    # On Mac, only keep standard 8-bit WebM confirmed by the current player.
+    supported = (f'{video_tracks[0]}-{audio_tracks[0]}' in webm_codecs
+                 and re.search(r'\byuv420p\b', video_info[0][1]))
+    webm_passthrough = ((not MACOS or supported) and source.suffix.lower() == '.webm'
                         and video_tracks[0] in ('vp8', 'vp9', 'av1')
                         and audio_tracks[0] in ('opus', 'vorbis')
                         and 'attached pic' not in probe)
@@ -185,9 +196,11 @@ def convert(source, folder, wave, *, importing, hevc_tags=()):
     mp4_copy = ((video_tracks[0] == 'h264' or hevc)
                 and audio_tracks[0] == 'aac' and 'attached pic' not in probe)
     mp4_passthrough = source.suffix.lower() == '.mp4' and mp4_copy
+    # Recognition only needs the original audio. Defer all video work until it can run concurrently.
+    extract_audio(source, wave, ffmpeg, duration)
     if importing and len(video_tracks) == len(audio_tracks) == 1 and (webm_passthrough or mp4_passthrough):
-        extract_audio(source, wave, ffmpeg, duration)
-        return folder / f'video{source.suffix.lower()}', True
+        return folder / f'video{source.suffix.lower()}', None
+    hardware = None
     if webm_passthrough:
         media = folder / 'video.webm'
         codecs = ['-c', 'copy']
@@ -202,13 +215,59 @@ def convert(source, folder, wave, *, importing, hevc_tags=()):
             if hevc:
                 label = '[1/4] Copying HEVC streams'
         else:
-            codecs = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
-                      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac']
+            settings = ['-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac']
+            codecs = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', *settings]
+            if MACOS:
+                hardware = ['-c:v', 'h264_videotoolbox', '-allow_sw', '0', '-q:v', '65', *settings]
     command = [str(ffmpeg), '-v', 'error', '-nostdin', '-nostats', '-progress', 'pipe:1']
-    run_ffmpeg(command + ['-i', str(source), '-map', '0:V:0', '-map', '0:a:0']
-               + codecs + flags + [str(media)], label, duration)
-    extract_audio(media, wave, ffmpeg, duration)
-    return media, False
+    command += ['-i', str(source), '-map', '0:V:0', '-map', '0:a:0']
+
+    def prepare_video(cancel):
+        if hardware:
+            try:
+                run_ffmpeg(command + hardware + flags + [str(media)], label + ' (VideoToolbox)', duration, cancel=cancel)
+                return
+            except subprocess.CalledProcessError:
+                control.check()
+                if cancel.is_set():
+                    return
+                media.unlink(missing_ok=True)
+                print('[1/4] Retrying MP4 with libx264', flush=True)
+        run_ffmpeg(command + codecs + flags + [str(media)], label, duration, cancel=cancel)
+
+    return media, prepare_video
+
+
+def transcribe_with_video(video_task, wave, primary, language, role):
+    cancel = Event()
+
+    def render_video():
+        try:
+            if video_task and not cancel.is_set():
+                video_task(cancel)
+            if not cancel.is_set():
+                print('Video: prepared', flush=True)
+        except Exception:
+            if primary.poll() is None:
+                primary.terminate()
+            raise
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        print('Video: ready for transcription', flush=True)
+        video = pool.submit(render_video)
+        try:
+            words, duration = transcribe(wave, primary, language)
+            if not words:
+                raise ValueError('The selected model did not detect any words in this video.')
+        except Exception as error:
+            cancel.set()
+            video.result()
+            print(f'\nModel: {role} error {error}', flush=True)
+            raise
+        print(f'\nModel: {role} complete', flush=True)
+        video.result()
+    control.check()
+    return words, duration
 
 
 def extract_audio(media, wave, ffmpeg, duration):
@@ -852,7 +911,7 @@ def move_selected_video(source, destination, stamp):
 
 
 def prepare(source, projects, *, open_page, mode='both', identity=None, metadata=None, chapters=(), poster=None, primary=None,
-            source_stamp=None, language='en', hevc_tags=()):
+            source_stamp=None, language='en', hevc_tags=(), webm_codecs=()):
     role = ASR_MODES[mode]
     if source_stamp is not None and local_source_stamp(source) != source_stamp:
         raise ValueError('The selected video changed. Select it again.')
@@ -895,16 +954,10 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         staging.mkdir()
         wave = Path(temp) / 'audio.wav'
         print(f'Input: {source.name}', flush=True)
-        media, use_original = convert(source, staging, wave, importing=importing, hevc_tags=hevc_tags)
-        print('Video: ready for transcription', flush=True)
-        try:
-            words, duration = transcribe(wave, primary, language)
-            if not words:
-                raise ValueError('The selected model did not detect any words in this video.')
-        except Exception as error:
-            print(f'\nModel: {role} error {error}', flush=True)
-            raise
-        print(f'\nModel: {role} complete', flush=True)
+        media, video_task = convert(source, staging, wave, importing=importing, hevc_tags=hevc_tags,
+                                    webm_codecs=webm_codecs)
+        use_original = video_task is None
+        words, duration = transcribe_with_video(video_task, wave, primary, language, role)
         data = dict(schema=SCHEMA, title=title, media=media.name, input=identity,
                     duration_ms=duration, model=COHERE_MODELS[role].lower(), language=language, cues=list(make_cues(words)))
         if chapters:
@@ -947,7 +1000,7 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
             reference_transcript(project / media.name, duration, wave)
 
 
-def download_lesson(url, projects, *, open_page, mode='both', language='en', hevc_tags=()):
+def download_lesson(url, projects, *, open_page, mode='both', language='en', hevc_tags=(), webm_codecs=()):
     parsed = urlsplit(url)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         raise ValueError('Enter a valid HTTP or HTTPS video URL.')
@@ -1005,7 +1058,8 @@ def download_lesson(url, projects, *, open_page, mode='both', language='en', hev
         metadata = source_metadata(values)
         chapters = source_chapters(values.get('chapters')) if isinstance(values, dict) else []
         return prepare(source, projects, open_page=open_page, identity=identity, metadata=metadata, chapters=chapters,
-                       poster=download / 'poster.jpg', primary=primary, mode=mode, language=language, hevc_tags=hevc_tags)
+                       poster=download / 'poster.jpg', primary=primary, mode=mode, language=language,
+                       hevc_tags=hevc_tags, webm_codecs=webm_codecs)
 
 
 def main():
@@ -1016,6 +1070,8 @@ def main():
     parser.add_argument('--projects', type=Path, default=projects_path(ROOT) / 'asr')
     parser.add_argument('--no-open', action='store_true')
     parser.add_argument('--text-output', type=Path, help='Transcribe local audio or video directly to a new TXT file')
+    parser.add_argument('--webm-codec', action='append', default=[],
+                        choices=WEBM_CODECS, help='WebM video/audio pair supported by the player')
     parser.add_argument('--hevc-tag', action='append', default=[], choices=('hev1', 'hvc1'),
                         help='Keep compatible HEVC Main video for players that support this MP4 codec tag')
     parser.add_argument('--language', choices=('auto', 'vi', 'en'))
@@ -1072,7 +1128,7 @@ def main():
         return
     if re.match(r'^https?://', raw, flags=re.I):
         download_lesson(raw, projects, open_page=not args.no_open, mode=args.asr_mode, language=args.language or 'en',
-                        hevc_tags=args.hevc_tag)
+                        hevc_tags=args.hevc_tag, webm_codecs=args.webm_codec)
         return
     path = Path(raw) if stamp is not None else Path(raw).resolve(strict=True)
     if not path.is_file():
@@ -1085,7 +1141,7 @@ def main():
     else:
         prepare(path, projects, open_page=not args.no_open, mode=args.asr_mode,
                 source_stamp=json.loads(stamp) if stamp else None, language=args.language or 'en',
-                hevc_tags=args.hevc_tag)
+                hevc_tags=args.hevc_tag, webm_codecs=args.webm_codec)
 
 
 if __name__ == '__main__':

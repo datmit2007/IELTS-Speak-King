@@ -17,6 +17,10 @@
     const videoProbe = document.createElement('video');
     const hevcTags = ['hev1', 'hvc1'].filter(tag =>
         videoProbe.canPlayType('video/mp4; codecs="' + tag + '.1.6.L153.B0, mp4a.40.2"') === 'probably').join(',');
+    const webmCodecs = Object.entries({vp8:'vp8', vp9:'vp9', av1:'av01.0.09M.08'})
+        .flatMap(([video, tag]) => ['opus', 'vorbis']
+            .filter(audio => videoProbe.canPlayType(`video/webm; codecs="${tag}, ${audio}"`) === 'probably')
+            .map(audio => video + '-' + audio)).join(',');
     const windowsMove = window.speakKingDesktop && typeof webview?.postMessageWithAdditionalObjects === 'function';
     const error = document.querySelector('#create-error');
     const progress = document.querySelector('#create-progress');
@@ -162,14 +166,14 @@
     }
 
     function renderVideoActivity(status) {
-        const stage = job?.stage;
+        const stage = job?.stage === 'rendering' ? 'rendering' : job?.video_stage || job?.stage;
         const hasVideo = Boolean(job?.lesson);
         const choice = job?.asr_mode || (job ? 'both' : asrMode());
         const lanes = job?.kind === 'asr_reference' ? ['video', 'reference']
             : choice === 'both' ? ['video', 'nano', 'reference'] : ['video', choice];
         videoActivity.dataset.count = lanes.length;
         const videoLabels = {upload:'Receiving video', starting:'Getting video', download:'Downloading video',
-            preparing:'Preparing video', audio:'Extracting audio', nano:'Audio ready', full:'Audio ready', rendering:'Building player'};
+            preparing:'Preparing video', prepared:'Video ready', audio:'Extracting audio', nano:'Audio ready', full:'Audio ready', rendering:'Building player'};
         const modelLabels = {loading:'Loading model', ready:'Ready · waiting for audio', transcribing:'Transcribing',
             complete:'Transcript ready', skipped:'No new transcript needed', error:'Could not finish', stopped:'Stopped'};
         for (const row of videoTasks) {
@@ -337,14 +341,17 @@
         const modelAction = ['tts_model', 'tts_unload'].includes(job?.kind);
         const stages = {upload:-1, starting:-1, download:0, preparing:1, audio:1, nano:2, full:2, rendering:2, reference:3, complete:4};
         const stage = isTTS ? ({tts_loading:0, tts_generating:1, complete:4}[job?.stage] ?? -1) : stages[job?.stage] ?? -1;
-        const titles = isTTS ? ['Loading your voice model', 'Generating your audio'] : ['Getting your video', 'Preparing your video', 'Creating the transcript', 'Preparing the reference transcript'];
+        const primaryDone = job?.models?.[job.asr_mode === 'full' ? 'full' : 'nano']?.status === 'complete';
+        const waitingForVideo = primaryDone && job?.video_stage === 'preparing';
+        const titles = isTTS ? ['Loading your voice model', 'Generating your audio'] : ['Getting your video', 'Preparing your video', waitingForVideo ? 'Finishing your video' : 'Creating the transcript', 'Preparing the reference transcript'];
         progress.querySelector('.create-progress-kicker').textContent = isTTS ? 'TEXT TO SPEECH' : 'VIDEO IMPORT';
         document.querySelector('#create-progress-title').textContent = job?.stopping ? 'Stopping processing…' : stoppedJob() ? 'Processing stopped' : job?.kind === 'tts_unload' ? (status === 'complete' ? 'Model unloaded' : 'Releasing your model') : job?.kind === 'tts_model' ? (status === 'complete' ? 'Your model is ready' : 'Loading your voice model') : status === 'complete' || (!isTTS && job?.lesson) ? (isTTS ? 'Your audio is ready' : 'Your video is ready') : titles[Math.max(0, stage)] || 'Preparing your video';
         document.querySelector('#create-source').textContent = job?.name || file?.name || urlInput.value;
         const message = job?.stopping ? 'Stopping the current step…' : stoppedJob() ? job.message : isTTS ? status === 'complete' ? 'Audio saved with your original text and model name.' : job?.audio_ids?.length ? job.audio_ids.length + ' audio saved. The remaining sentences are still being generated.' : 'Generating speech on this computer.' : status === 'complete' ? job.message
             : job?.lesson ? (job?.asr_mode && job.asr_mode !== 'both' ? 'Your transcript is ready.'
                 : referenceMissing() ? 'Your video is ready. The reference pass is optional.' : 'You can watch the video while the reference pass runs.')
-            : stage === 2 ? 'The video opens as soon as the transcript is ready.' : 'The first model loads while the video is being prepared.';
+            : waitingForVideo ? 'The transcript is ready. Your lesson will open when the video is ready.'
+            : stage === 2 ? 'Your lesson opens when both the video and transcript are ready.' : 'The first model loads while the video is being prepared.';
         document.querySelector('#create-status').textContent = modelAction ? session?.message || job.message : message;
         const details = Object.values(job?.models || {}).filter(model => model.detail && model.detail !== 'pack-missing').map(model => model.detail);
         document.querySelector('#create-log').textContent = [job?.message || message, ...details].join('\n');
@@ -794,6 +801,7 @@
             const request = new XMLHttpRequest();
             const params = new URLSearchParams({name:selected.name, asr_mode:selection});
             params.set('language', language.value);
+            if (!textOnly() && webmCodecs) params.set('webm_codecs', webmCodecs);
             if (!textOnly() && hevcTags) params.set('hevc_tags', hevcTags);
             request.open('POST', (textOnly() ? '/api/create/text?' : '/api/create/video?') + params);
             request.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -827,7 +835,7 @@
             window.speakKingImportResult = finish;
             try {
                 if (selected.native) macVideo.postMessage({action:'import', mode:selection,
-                    language:language.value, textOnly:textOnly(), hevcTags});
+                    language:language.value, textOnly:textOnly(), hevcTags, webmCodecs});
                 else {
                     const action = textOnly() ? 'transcribe' : 'import-video';
                     const message = 'speak-king:' + action + ':' + selection + ':' + language.value;
@@ -875,7 +883,7 @@
         render();
         try {
             const data = file ? await submitMedia(file, selection) : await fetch('/api/create/url', {
-                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:urlInput.value.trim(), asr_mode:selection, language:language.value, hevc_tags:hevcTags}),
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:urlInput.value.trim(), asr_mode:selection, language:language.value, hevc_tags:hevcTags, webm_codecs:webmCodecs}),
             }).then(responseJSON);
             job = data.job;
             session = data.session || session;

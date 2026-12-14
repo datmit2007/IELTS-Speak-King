@@ -274,10 +274,10 @@ class LocalAppTests(unittest.TestCase):
         word = workflow.Word('hello', 0, 250)
         projects = self.root / 'video projects'
 
-        def path_for_media(source, folder, wave, *, importing, hevc_tags):
+        def path_for_media(source, folder, wave, *, importing, hevc_tags, webm_codecs):
             self.assertTrue(importing)
             self.assertEqual(hevc_tags, ('hev1',))
-            return folder / 'video.mp4', True
+            return folder / 'video.mp4', None
 
         with patch.object(workflow, 'convert', side_effect=path_for_media), \
                 patch.object(workflow, 'transcribe', return_value=([word], 250)), \
@@ -332,7 +332,7 @@ class LocalAppTests(unittest.TestCase):
                     self.assertTrue(media.with_name('index.html').is_file())
                     called.append('reference')
 
-                with patch.object(workflow, 'convert', side_effect=lambda source, folder, *a, **kw: (folder / 'video.mp4', True)), \
+                with patch.object(workflow, 'convert', side_effect=lambda source, folder, *a, **kw: (folder / 'video.mp4', None)), \
                         patch.object(workflow, 'asr_worker') as worker, patch.object(workflow, 'render', side_effect=render), \
                         patch.object(workflow, 'transcribe', return_value=([workflow.Word('hello', 0, 250)], 250)), \
                         patch.object(workflow, 'reference_transcript', side_effect=reference):
@@ -407,6 +407,20 @@ class LocalAppTests(unittest.TestCase):
         self.assertEqual(status['stage'], 'nano')
         self.assertEqual(status['percentages']['nano'], 50)
         self.assertEqual(status['models']['reference'], {'status':'error', 'detail':'Could not load'})
+
+    def test_video_progress_does_not_replace_transcription(self):
+        self.jobs.reserve('video link', asr_mode='full')
+        for line in ('Extracting audio ...', 'Video: ready for transcription',
+                     '[1/4] Preparing MP4 (VideoToolbox): (22.5%)', '[3/4] Transcribing: (40%)',
+                     '[1/4] Preparing MP4 (VideoToolbox): (31%)'):
+            self.jobs.consume(line)
+        status = self.jobs.snapshot()
+        self.assertEqual(status['stage'], 'full')
+        self.assertEqual(status['video_stage'], 'preparing')
+        self.assertEqual(status['percentages'], {'full': 40, 'video': 31})
+        self.jobs.consume('Video: prepared')
+        self.assertEqual(self.jobs.snapshot()['video_stage'], 'prepared')
+        self.assertEqual(app.supported_webm('av1-opus,invalid'), ['av1-opus'])
 
     def test_delete_audio_requires_confirmation_and_removes_only_the_selected_pair(self):
         projects = self.root / 'app' / 'Projects' / 'tts'

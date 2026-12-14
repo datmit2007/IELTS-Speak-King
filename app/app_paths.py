@@ -12,6 +12,7 @@ TTS_ROOT = MODELS_ROOT if MODELS_ROOT else Path(r'D:\AIs\TTS')
 HIGGS_DIRECTORY = 'HiggsTTS'
 WINDOWS = sys.platform == 'win32'
 COHERE_MODELS = {'nano': 'Cohere-Transcribe-2.0-Nano', 'full': 'Cohere-Transcribe-2.0'}
+WEBM_CODECS = tuple(f'{video}-{audio}' for video in ('vp8', 'vp9', 'av1') for audio in ('opus', 'vorbis'))
 ASR_MODES = {'nano': 'nano', 'full': 'full', 'both': 'nano'}
 ASR_MODELS_ROOT = MODELS_ROOT or Path(r'D:\AIs\ASR')
 MACOS = sys.platform == 'darwin'
