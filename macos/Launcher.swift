@@ -157,6 +157,17 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         return nil
     }
 
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard local(frame.request.url), let window else { completionHandler(nil); return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { result in
+            completionHandler(result == .OK ? panel.urls : nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard arguments.contains("--smoke-ui") else { return }
         webView.evaluateJavaScript("Boolean(document.querySelector('#library-home') && window.speakKingDesktop)") {
@@ -186,16 +197,16 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         if message.name == "speakKingSaveText" {
             saveTranscript(values, in: window)
         } else if values["action"] as? String == "select", let textOnly = values["textOnly"] as? Bool {
-            selectMedia(textOnly: textOnly, in: window)
+            selectMedia(textOnly: textOnly, extensions: values["extensions"] as? [String] ?? [], in: window)
         } else if values["action"] as? String == "import" {
             Task { await importMedia(values) }
         }
     }
 
-    private func selectMedia(textOnly: Bool, in window: NSWindow) {
+    private func selectMedia(textOnly: Bool, extensions: [String], in window: NSWindow) {
         let picker = NSOpenPanel()
-        picker.allowedContentTypes = textOnly ? [.movie, .audio] : [.movie]
-        picker.allowsOtherFileTypes = true
+        let types: [UTType] = textOnly ? [.movie, .audio] : [.movie]
+        picker.allowedContentTypes = types + extensions.compactMap { UTType(filenameExtension: $0) }
         picker.beginSheetModal(for: window) { [weak self] result in
             guard let self, result == .OK, let url = picker.url else { return }
             do {

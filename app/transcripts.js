@@ -90,7 +90,8 @@
             await navigator.clipboard.writeText(current.text);
             status.textContent = 'Text copied.';
         } catch {
-            status.textContent = 'Select the transcript and press Ctrl+C to copy.';
+            const shortcut = window.webkit?.messageHandlers?.speakKingSaveText ? 'Command+C' : 'Ctrl+C';
+            status.textContent = 'Select the transcript and press ' + shortcut + ' to copy.';
         }
     });
 

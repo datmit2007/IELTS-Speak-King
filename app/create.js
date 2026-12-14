@@ -611,7 +611,8 @@
     if (macVideo) {
         fileInput.addEventListener('click', event => {
             event.preventDefault();
-            if (!busy()) macVideo.postMessage({action:'select', textOnly:textOnly()});
+            if (!busy()) macVideo.postMessage({action:'select', textOnly:textOnly(),
+                extensions:fileInput.accept.split(',').filter(type => type.startsWith('.')).map(type => type.slice(1))});
         });
         window.speakKingSelectedVideo = selected => selected?.error ? showError(selected.error) : selectFile(selected);
     }
