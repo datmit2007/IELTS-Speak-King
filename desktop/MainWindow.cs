@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -25,6 +26,9 @@ namespace SpeakKing
         private FormWindowState previousWindowState;
         private Rectangle previousWindowBounds;
         private bool fullscreen;
+        private string selectedMediaPath;
+        private string selectedMediaToken;
+        private bool pickingMedia;
         private bool webviewReady;
         private bool backendReady;
 
@@ -172,7 +176,7 @@ namespace SpeakKing
                 };
                 await view.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top && location.origin === '" + backend.Origin.GetLeftPart(UriPartial.Authority)
-                    + "') window.speakKingDesktop = true;");
+                    + "') { window.speakKingDesktop = true; window.speakKingText = true; window.speakKingMediaPicker = true; window.speakKingHevcImport = true; }");
                 view.WebMessageReceived += async (from, message) =>
                 {
                     if (!IsLocal(message.Source))
@@ -183,18 +187,68 @@ namespace SpeakKing
                         SetFullscreen(false);
                     else if (message.WebMessageAsJson.StartsWith("\"speak-king:ambient:", StringComparison.Ordinal))
                         titleBar.SetAmbient(message.TryGetWebMessageAsString().Substring("speak-king:ambient:".Length));
-                    else if (message.WebMessageAsJson.StartsWith("\"speak-king:import-video:", StringComparison.Ordinal))
+                    else if (message.WebMessageAsJson.StartsWith("\"speak-king:save-text:", StringComparison.Ordinal))
+                    {
+                        string id = message.TryGetWebMessageAsString().Substring("speak-king:save-text:".Length);
+                        string saveStatus = await SaveTranscript(id);
+                        if (!IsDisposed && IsLocal(view.Source))
+                            view.PostWebMessageAsString("speak-king:saved:" + id + ":" + saveStatus);
+                    }
+                    else if (message.WebMessageAsJson == "\"speak-king:select-video\"" ||
+                             message.WebMessageAsJson == "\"speak-king:select-media\"")
+                    {
+                        if (pickingMedia) return;
+                        pickingMedia = true;
+                        string result = "null";
+                        try
+                        {
+                            var textOnly = message.WebMessageAsJson == "\"speak-king:select-media\"";
+                            await Task.Yield();
+                            if (IsDisposed || !IsLocal(view.Source)) return;
+                            var path = PickOriginalMedia(textOnly);
+                            if (path != null)
+                            {
+                                var file = new FileInfo(path);
+                                var size = file.Length;
+                                selectedMediaPath = file.FullName;
+                                selectedMediaToken = Guid.NewGuid().ToString("N");
+                                result = new JavaScriptSerializer().Serialize(new {
+                                    name = file.Name, size, windowsToken = selectedMediaToken
+                                });
+                            }
+                        }
+                        catch (Exception) { result = "{\"error\":\"Could not read the selected file.\"}"; }
+                        finally { pickingMedia = false; }
+                        if (!IsDisposed && IsLocal(view.Source))
+                            await view.ExecuteScriptAsync("window.speakKingSelectedMedia?.(" + result + ")");
+                    }
+                    else if (message.WebMessageAsJson.StartsWith("\"speak-king:import-video:", StringComparison.Ordinal)
+                        || message.WebMessageAsJson.StartsWith("\"speak-king:transcribe:", StringComparison.Ordinal))
                     {
                         string result;
                         try
                         {
-                            var files = message.AdditionalObjects;
-                            var file = files.Count == 1 ? files[0] as FileInfo : null;
-                            string asrMode = message.TryGetWebMessageAsString().Substring("speak-king:import-video:".Length);
-                            result = file == null ? "{\"error\":\"Select the original video file from File Explorer.\"}"
-                                                  : await Task.Run(() => backend.MoveVideo(file.FullName, asrMode));
+                            var parts = message.TryGetWebMessageAsString().Split(':');
+                            bool textOnly = parts[1] == "transcribe";
+                            string language = parts.Length > 3 ? parts[3] : null;
+                            string path;
+                            string hevcTags = parts.Length > 5 ? parts[5] : null;
+                            if (parts.Length > 4 && parts[4].Length > 0)
+                            {
+                                path = parts[4] == selectedMediaToken ? selectedMediaPath : null;
+                                result = "{\"error\":\"This selection expired. Choose the file again.\"}";
+                            }
+                            else
+                            {
+                                var files = message.AdditionalObjects;
+                                var file = files != null && files.Count == 1 ? files[0] as FileInfo : null;
+                                path = file == null ? null : file.FullName;
+                                result = "{\"pathUnavailable\":true}";
+                            }
+                            if (path != null)
+                                result = await Task.Run(() => backend.ImportMedia(path, parts[2], language, textOnly, hevcTags));
                         }
-                        catch (Exception) { result = "{\"error\":\"Could not start the video move. Try selecting the file again.\"}"; }
+                        catch (Exception) { result = "{\"error\":\"Could not open this file. Try selecting it again.\"}"; }
                         if (!IsDisposed && IsLocal(view.Source))
                             await view.ExecuteScriptAsync("window.speakKingImportResult?.(" + result + ")");
                     }
@@ -226,6 +280,50 @@ namespace SpeakKing
                 view.Navigate(backend.Origin.AbsoluteUri);
             }
             catch (Exception error) { ShowFailure(error); }
+        }
+
+        private string PickOriginalMedia(bool textOnly)
+        {
+            using (var picker = new OpenFileDialog())
+            {
+                picker.Title = textOnly ? "Select the original audio or video to transcribe" : "Select the original video to add";
+                picker.CheckFileExists = true;
+                picker.RestoreDirectory = true;
+                return picker.ShowDialog(this) == DialogResult.OK ? picker.FileName : null;
+            }
+        }
+
+        private async Task<string> SaveTranscript(string id)
+        {
+            Guid parsed;
+            if (!Guid.TryParseExact(id, "N", out parsed))
+                return "error";
+            try
+            {
+                string json = await Task.Run(() => backend.Get("api/transcripts/" + parsed.ToString("N"), 5000));
+                var entry = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue }.Deserialize<Transcript>(json);
+                using (var picker = new SaveFileDialog())
+                {
+                    picker.Title = "Save transcript";
+                    picker.Filter = "Text files (*.txt)|*.txt";
+                    picker.DefaultExt = "txt";
+                    picker.FileName = Path.GetFileNameWithoutExtension(entry.Name) + ".txt";
+                    picker.RestoreDirectory = true;
+                    if (IsDisposed || picker.ShowDialog(this) != DialogResult.OK)
+                        return "cancel";
+                    if (!String.Equals(Path.GetExtension(picker.FileName), ".txt", StringComparison.OrdinalIgnoreCase))
+                        return "error";
+                    File.WriteAllText(picker.FileName, entry.Text, new System.Text.UTF8Encoding(false));
+                }
+                return "ok";
+            }
+            catch (Exception) { return "error"; }
+        }
+
+        private sealed class Transcript
+        {
+            public string Name { get; set; }
+            public string Text { get; set; }
         }
 
         private void ShowFailure(Exception error)

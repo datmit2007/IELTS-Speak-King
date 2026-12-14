@@ -53,7 +53,7 @@ body { margin: 0; overflow-x: clip; font: 17px/1.6 system-ui, sans-serif; color:
 #watch-views { --stat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='12' cy='12' r='2.5' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E"); }
 #watch-date { --stat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='5.5' width='17' height='15' rx='2.5' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M3.5 10h17M8 3.5v4M16 3.5v4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .watch-heading [hidden], .watch-stats:not(:has(span:not([hidden]))) { display: none; }
-.watch-meta-row:not(:has(.watch-source:not([hidden]), .watch-stats span:not([hidden]))) { display: none; }
+.watch-meta-row:not(:has(.watch-source:not([hidden]), .watch-stats span:not([hidden]), .library-export)) { display: none; }
 #viewer {
     --player-ratio: 16 / 9;
     --column-gap: clamp(12px, 1vw, 18px);

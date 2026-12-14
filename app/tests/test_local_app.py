@@ -8,6 +8,7 @@ import threading
 import wave
 import unittest
 from unittest.mock import MagicMock, patch
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app_paths
@@ -60,6 +61,35 @@ class LocalAppTests(unittest.TestCase):
         expected = {self.lesson.name: dict(time=69.5, finished=False, updated=20)}
         self.assertEqual(json.loads(self.request(route)[2]), expected)
         self.assertEqual(app.Jobs(self.jobs.directory).watch_progress(), expected)
+
+    def test_video_export_streams_a_self_contained_zip_with_bilingual_subtitles(self):
+        data = dict(schema='english-listening/1', title='A lesson', media='video.webm', duration_ms=2000,
+                    input={'path': r'D:\Private\source.webm'},
+                    cues=[dict(id='first', en='Hello', vi='Xin chào', start_ms=100, end_ms=1500,
+                               words=[dict(text='Hello', start_ms=100, end_ms=1500)])])
+        saved = self.lesson / 'transcript.json'
+        saved.write_text(json.dumps(data), encoding='utf-8')
+        route = '/api/projects/export?folder=A%20lesson'
+        status, headers, content = self.request(route)
+        self.assertEqual(status, 200)
+        self.assertIn("filename*=UTF-8''A%20lesson.zip", headers['Content-Disposition'])
+        with ZipFile(io.BytesIO(content)) as export:
+            self.assertEqual(set(export.namelist()), {
+                'A lesson/index.html', 'A lesson/video.webm',
+                'A lesson/subtitles.srt', 'A lesson/transcript.json',
+            })
+            self.assertEqual(export.read('A lesson/video.webm'), (self.lesson / 'video.webm').read_bytes())
+            page = export.read('A lesson/index.html').decode('utf-8')
+            self.assertIn('src="./video.webm"', page)
+            self.assertIn('Xin chào', page)
+            self.assertIn('<style>', page)
+            self.assertNotIn('../../../player.js', page)
+            self.assertIn('00:00:00,100 --> 00:00:01,500\nHello\nXin chào',
+                          export.read('A lesson/subtitles.srt').decode('utf-8'))
+            self.assertNotIn('input', json.loads(export.read('A lesson/transcript.json')))
+        self.assertEqual((self.lesson / 'index.html').read_text(encoding='utf-8'), 'lesson')
+        self.assertEqual(json.loads(saved.read_text(encoding='utf-8')), data)
+        self.assertEqual(self.request('/api/projects/export?folder=..%2FA%20lesson')[0], 404)
 
     def test_portable_app_serves_projects_and_persists_catalog_outside_source(self):
         home = self.root / 'Installed App'
@@ -150,15 +180,17 @@ class LocalAppTests(unittest.TestCase):
             job = json.loads(data)['job']
             self.assertEqual(job['status'], 'running')
             self.assertEqual(job['asr_mode'], 'full')
+            self.assertEqual(job['language'], 'en')
             self.assertEqual(self.request('/api/create/url', b'{"url":"https://example.com/second"}')[0], 409)
         self.assertEqual(json.loads(self.request('/api/job')[2])['job']['id'], job['id'])
 
     def test_video_upload_keeps_bytes_and_safe_path(self):
         payload = bytes(range(256)) * 10000
         with patch.object(self.jobs, 'start') as start:
-            status, _, data = self.request('/api/create/video?name=..%2FOriginal%20video.mp4&asr_mode=nano', payload)
+            status, _, data = self.request('/api/create/video?name=..%2FOriginal%20video.mp4&asr_mode=nano&language=vi', payload)
             self.assertEqual(status, 202)
             self.assertEqual(json.loads(data)['job']['asr_mode'], 'nano')
+            self.assertEqual(json.loads(data)['job']['language'], 'vi')
             target = start.call_args.args[0]
             self.assertTrue(target.is_relative_to(self.jobs.directory))
             self.assertEqual(target.read_bytes(), payload)
@@ -166,13 +198,61 @@ class LocalAppTests(unittest.TestCase):
         self.jobs.update(status='error')
         self.assertEqual(self.request('/api/create/video?name=program.exe', b'data')[0], 400)
 
+    def test_text_transcript_keeps_original_and_requires_confirmed_deletion(self):
+        source = self.root / 'Bản ghi.01.m4a'
+        source.write_bytes(b'original')
+        payload = json.dumps(dict(path=str(source), asr_mode='full', language='vi')).encode()
+        route = '/api/create/read'
+        with patch.object(app, 'IMPORT_TOKEN', 'native'), patch.object(self.jobs, 'start') as start:
+            self.assertEqual(self.request(route, payload)[0], 403)
+            code, _, response = self.request(route, payload, {'X-Speak-King-Import': 'native'})
+            self.assertEqual(code, 202)
+            start.assert_called_once_with(source)
+        item_id = json.loads(response)['job']['id']
+        output = self.jobs.directory / (item_id + '.txt')
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.wait.return_value = 0
+        output.write_text('Chào buổi sáng.', encoding='utf-8')
+        with patch.object(app.subprocess, 'Popen', return_value=process) as launch:
+            self.jobs.run(str(source))
+        self.assertEqual(launch.call_args.args[0][-6:], ['--asr-mode', 'full', '--text-output', str(output), '--language', 'vi'])
+        self.assertFalse(output.exists())
+        self.assertEqual(self.jobs.snapshot()['status'], 'complete')
+        self.assertEqual(json.loads(self.request('/api/transcripts')[2])[0]['name'], source.name)
+        detail = '/api/transcripts/' + item_id
+        self.assertEqual(json.loads(self.request(detail)[2])['text'], 'Chào buổi sáng.')
+        delete = '/api/transcripts/delete'
+        self.assertEqual(self.request(delete, json.dumps(dict(id=item_id)).encode())[0], 400)
+        self.assertEqual(self.request(delete, b'{"id":"../outside","confirmed":true}')[0], 400)
+        self.assertEqual(self.request(detail)[0], 200)
+        self.assertEqual(self.request(delete, json.dumps(dict(id=item_id, confirmed=True)).encode())[0], 200)
+        self.assertEqual(self.request(detail)[0], 404)
+        self.assertIsNone(app.Jobs(self.jobs.directory).snapshot())
+        self.assertEqual(source.read_bytes(), b'original')
+        self.assertTrue((self.lesson / 'video.webm').exists())
+
+    def test_text_upload_checks_options_and_cleans_up_on_failure(self):
+        with patch.object(self.jobs, 'start') as start:
+            route = '/api/create/text?name=clip.mp3'
+            for options in ('&asr_mode=both', '&asr_mode=nano&language=invalid'):
+                self.assertEqual(self.request(route + options, b'audio')[0], 400)
+            self.assertEqual(self.request(route + '&asr_mode=nano', b'audio')[0], 202)
+            uploaded = start.call_args.args[0]
+        self.assertEqual(uploaded.read_bytes(), b'audio')
+        with patch.object(app.subprocess, 'Popen', side_effect=OSError('failure')):
+            self.jobs.run(str(uploaded))
+        self.assertFalse(uploaded.parent.exists())
+        self.assertEqual(self.jobs.snapshot()['status'], 'error')
+        self.assertEqual(json.loads(self.request('/api/transcripts')[2]), [])
+
     def test_move_requires_native_authorization_and_passes_selected_file_to_worker(self):
         from workflow import local_source_stamp
 
         selected = self.root / 'Original video.mp4'
         selected.write_bytes(b'video bytes')
         route = '/api/create/move'
-        payload = json.dumps({'path': str(selected), 'asr_mode': 'full'}).encode()
+        payload = json.dumps({'path': str(selected), 'asr_mode': 'full', 'language': 'auto'}).encode()
         with patch.object(app, 'IMPORT_TOKEN', 'native-test-token'), patch.object(self.jobs, 'start') as start:
             self.assertEqual(self.request(route, payload)[0], 403)
             self.assertIsNone(self.jobs.snapshot())
@@ -180,6 +260,7 @@ class LocalAppTests(unittest.TestCase):
             status, _, data = self.request(route, payload, headers=headers)
             self.assertEqual(status, 202)
             self.assertEqual(json.loads(data)['job']['asr_mode'], 'full')
+            self.assertEqual(json.loads(data)['job']['language'], 'auto')
             start.assert_called_once_with(selected.resolve(), source_stamp=local_source_stamp(selected))
         self.assertTrue(selected.is_file())
 
@@ -193,8 +274,9 @@ class LocalAppTests(unittest.TestCase):
         word = workflow.Word('hello', 0, 250)
         projects = self.root / 'video projects'
 
-        def path_for_media(source, folder, wave, *, importing):
+        def path_for_media(source, folder, wave, *, importing, hevc_tags):
             self.assertTrue(importing)
+            self.assertEqual(hevc_tags, ('hev1',))
             return folder / 'video.mp4', True
 
         with patch.object(workflow, 'convert', side_effect=path_for_media), \
@@ -202,15 +284,15 @@ class LocalAppTests(unittest.TestCase):
                 patch.object(workflow, 'reference_transcript'), patch.object(workflow, 'render') as render:
             render.side_effect = OSError('Could not render')
             with self.assertRaisesRegex(OSError, 'Could not render'):
-                workflow.prepare(selected, projects, open_page=False, primary=model, source_stamp=stamp)
+                workflow.prepare(selected, projects, open_page=False, primary=model, source_stamp=stamp, hevc_tags=('hev1',))
             self.assertEqual(selected.read_bytes(), b'original')
             render.side_effect = lambda *args, **kwargs: selected.write_bytes(b'replaced during import')
             with self.assertRaisesRegex(ValueError, 'changed during processing'):
-                workflow.prepare(selected, projects, open_page=False, primary=model, source_stamp=stamp)
+                workflow.prepare(selected, projects, open_page=False, primary=model, source_stamp=stamp, hevc_tags=('hev1',))
             self.assertEqual(selected.read_bytes(), b'replaced during import')
             render.side_effect = None
             workflow.prepare(selected, projects, open_page=False, primary=model,
-                             source_stamp=workflow.local_source_stamp(selected))
+                             source_stamp=workflow.local_source_stamp(selected), hevc_tags=('hev1',))
         self.assertFalse(selected.exists())
         self.assertEqual(next(projects.glob('*/video.mp4')).read_bytes(), b'replaced during import')
 
@@ -266,6 +348,7 @@ class LocalAppTests(unittest.TestCase):
         self.jobs.consume('App: ' + str(page))
         self.assertEqual(self.jobs.snapshot()['lesson'], 'A lesson')
         self.assertEqual(self.jobs.snapshot()['status'], 'running')
+
         process = MagicMock()
         process.__enter__.return_value = process
         process.stdout = io.StringIO('App: ' + str(page) + '\n[Reference] Transcribing reference\n')
@@ -273,9 +356,33 @@ class LocalAppTests(unittest.TestCase):
         with patch.object(app.subprocess, 'Popen', return_value=process) as launch:
             self.jobs.run('https://example.com/video')
         command = launch.call_args.args[0]
-        self.assertEqual(command, [sys.executable, '-B', '-u', str(self.root / 'app' / 'workflow.py'), 'https://example.com/video', '--no-open'])
+        self.assertEqual(command, [sys.executable, '-B', '-u', str(self.root / 'app' / 'workflow.py'),
+                                   'https://example.com/video', '--no-open', '--language', 'en'])
         self.assertEqual(self.jobs.snapshot()['status'], 'complete')
         self.assertEqual(self.jobs.snapshot()['lesson'], 'A lesson')
+
+    def test_video_stop_and_dismiss_keep_the_source_and_clear_interrupted_status(self):
+        source = self.root / 'Original.mp4'
+        source.write_bytes(b'original')
+        job = self.jobs.reserve(source.name)
+        payload = json.dumps({'id': job['id']}).encode()
+        upload = self.jobs.directory / job['id']
+        upload.mkdir()
+        (upload / 'partial.mp4').write_bytes(b'partial')
+        self.assertEqual(self.request('/api/create/dismiss', payload)[0], 409)
+        self.assertEqual(self.request('/api/create/stop', b'{"id":"other"}')[0], 409)
+        status, _, body = self.request('/api/create/stop', payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)['job']['stopping'])
+        self.assertEqual(self.jobs.snapshot()['status'], 'running')
+
+        # Reopening after an interruption completes the cleanup before showing the task.
+        self.jobs = self.server.jobs = app.Jobs(self.jobs.directory)
+        self.assertEqual(self.jobs.snapshot()['status'], 'stopped')
+        self.assertFalse(upload.exists())
+        self.assertEqual(self.request('/api/create/dismiss', payload)[0], 200)
+        self.assertIsNone(app.Jobs(self.jobs.directory).snapshot())
+        self.assertEqual(source.read_bytes(), b'original')
 
     def test_model_events_keep_video_stage_and_progress(self):
         self.jobs.reserve('video link')

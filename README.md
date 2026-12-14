@@ -7,15 +7,21 @@
 1. Giải nén bản desktop và mở **IELTS Speak King.exe**. Windows cần Microsoft Edge WebView2 Runtime.
 2. Vào **Create → Resource packs** để tải model và công cụ. App tải thành phần còn thiếu, kiểm tra checksum và tiếp tục tải khi đóng hộp thoại.
 3. **Create → Speech to text** nhận tệp video hoặc URL. **Nano** và **Cohere Transcribe 2.0** tạo một bản chép có mốc từng từ. **Both models** mở bài sau khi Nano xong, rồi dùng 2.0 để lưu bản đối chiếu riêng. Bấm **Run reference pass** để tiếp tục lượt đối chiếu bị gián đoạn.
-4. **Create → Text to speech** hỗ trợ **Chatterbox** và **Qwen3**, tối đa 20 dòng mỗi lượt. Mỗi dòng tạo một WAV. Bạn có thể dùng giọng mẫu, hoặc chọn **VoiceDesign preset** với Qwen3. App giữ model giữa các lượt. Bấm **Unload model** khi muốn giải phóng bộ nhớ.
+4. **Create → Speech to text → Text only** chép lời từ tệp audio hoặc video. Chọn **Auto-detect**, **Tiếng Việt** hoặc **English** và một model. App giữ nguyên tệp gốc. Trên màn hình chính, cuộn xuống **Your transcripts** ngay dưới **Your audio**. Bấm vào thẻ bản chép để xem lại, sao chép, chọn nơi lưu TXT hoặc xóa vĩnh viễn sau khi xác nhận. Tên TXT mặc định lấy từ tên tệp nguồn.
+5. **Create → Text to speech** hỗ trợ **Chatterbox**, **Qwen3** và **Higgs**, tối đa 20 dòng mỗi lượt. Mỗi dòng tạo một WAV. Qwen3 có chế độ **Reference voice** và **VoiceDesign preset**. Higgs dùng giọng mẫu WAV kèm lời trong bản thu. App giữ model giữa các lượt. Bấm **Unload model** để giải phóng bộ nhớ.
 
-Khi nhập tệp từ app desktop, video gốc được chuyển vào thư viện sau khi bài sẵn sàng. Khi nhập từ trình duyệt, app lưu một bản sao. Trong player, bấm mốc hoặc từng từ để tua. **T** ẩn hoặc hiện transcript, và **CC** chuyển sang phụ đề ngang.
+Ở chế độ **Video** trên desktop, video gốc được chuyển vào thư viện sau khi bài sẵn sàng. Khi nhập từ trình duyệt, app lưu một bản sao. Trong player, bấm mốc hoặc từng từ để tua. **T** ẩn hoặc hiện transcript, và **CC** chuyển sang phụ đề ngang.
+
+Bấm **Export ZIP** ở thẻ video hoặc trên trang xem để tải gói gồm video, trang xem offline và phụ đề đã lưu. Bạn có thể đưa ZIP lên Drive, tải về Windows hoặc Mac, giải nén rồi mở **index.html** bằng trình duyệt.
+
+Higgs dùng bản Higgs TTS 3 4B Q4_K_M và cần GPU NVIDIA CUDA trên Windows. **Resource packs** tải các thành phần còn thiếu vào `Resource Pack/Models/` và `Runtime/` trong thư mục app.
 
 ## Dữ liệu trên máy
 
 | Thư mục | Nội dung |
 | --- | --- |
 | Projects/asr/ | Video, bản chép chính, bản dịch và bản đối chiếu nếu có |
+| Projects/transcripts/ | Bản chép Text only cùng tên tệp nguồn, thời điểm tạo, ngôn ngữ và model |
 | Projects/tts/ | WAV và JSON của các câu đã tạo, nhóm theo ngày UTC+7 |
 | Projects/voices/ | Giọng tham chiếu |
 | Projects/.state/ | Catalog, tiến độ xem và trạng thái xử lý |

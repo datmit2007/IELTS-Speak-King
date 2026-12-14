@@ -1,6 +1,7 @@
 """Local browser UI adapter for ASR and the existing local TTS workers."""
 
 import argparse
+from contextlib import ExitStack
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -28,9 +29,12 @@ ROOT = SOURCE_ROOT
 PORT = 8765
 APP_ID = 'english-listening-local/1'
 ASR_LANES = {*ASR_MODES.values(), 'reference'}
+VIDEO_JOBS = ('asr', 'asr_reference')
 VIDEO_EXTENSIONS = {'.mp4', '.webm', '.mkv', '.mov', '.avi', '.m4v', '.mpg', '.mpeg',
                     '.wmv', '.ts', '.mts', '.m2ts', '.flv', '.ogv', '.3gp'}
 IMPORT_TOKEN = os.environ.get('SPEAK_KING_IMPORT_TOKEN')
+AUDIO_EXTENSIONS = {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.wma',
+                    '.aif', '.aiff', '.amr', '.mka', '.weba', '.caf', '.m4b'}
 
 
 class BusyError(Exception):
@@ -52,7 +56,15 @@ class Jobs:
                     return
                 self.job = job
                 if self.job['status'] in ('uploading', 'running'):
-                    if job.get('lesson') and job.get('stage') == 'reference':
+                    if job.get('kind') in VIDEO_JOBS and (job.get('stopping') or self.stop_file(job).exists()):
+                        self.finish_video_stop(job)
+                    elif job.get('kind') == 'text':
+                        self.clean_text_files(job)
+                        if transcript_path(job['id']).is_file():
+                            self.update(status='complete', stage='complete', message='Your transcript is ready.')
+                        else:
+                            self.update(status='error', message='Processing was interrupted. Select the file again.')
+                    elif job.get('lesson') and job.get('stage') == 'reference':
                         models = {**job.get('models', {}), 'reference': dict(status='error', detail='interrupted')}
                         self.update(status='complete', stage='complete', models=models,
                                     message='Your video is ready. Run the reference pass to continue.')
@@ -105,15 +117,61 @@ class Jobs:
                 temporary.write_text(json.dumps(self.job, ensure_ascii=False), encoding='utf-8')
                 temporary.replace(target)
 
-    def reserve(self, name, uploading=False, kind='asr', asr_mode='both'):
+    def stop_file(self, job):
+        if not re.fullmatch(r'[a-f0-9]{32}', job['id']):
+            raise ValueError('Invalid processing job.')
+        return self.directory / (job['id'] + '.stop')
+
+    def clean_video_upload(self, job):
+        folder = self.stop_file(job).with_suffix('')
+        if folder.is_dir() and not folder.is_symlink() and folder.resolve() == folder.parent.resolve() / folder.name:
+            shutil.rmtree(folder)
+
+    def finish_video_stop(self, job):
+        with self.lock:
+            try:
+                self.clean_video_upload(job)
+            except OSError:
+                self.update(status='error', stopping=False, message='Processing stopped. Could not clear the temporary upload.')
+                return
+            self.stop_file(job).unlink(missing_ok=True)
+            self.update(status='stopped', stopping=False,
+                        message='Processing stopped. Your video is still in the library.' if self.job.get('lesson')
+                        else 'Processing stopped. Your original file was kept.')
+
+    def video_action(self, data, *, dismiss):
+        with self.lock:
+            job = self.job
+            if (not isinstance(data, dict) or not job or data.get('id') != job['id']
+                    or job.get('kind') not in VIDEO_JOBS):
+                raise BusyError('This video task is no longer current.')
+            if dismiss:
+                if job['status'] not in ('error', 'stopped') and not (
+                        job['status'] == 'complete' and job.get('models', {}).get('reference', {}).get('status') == 'error'):
+                    raise BusyError('This task cannot be dismissed.')
+                self.clean_video_upload(job)
+                self.stop_file(job).unlink(missing_ok=True)
+                (self.directory / 'job.json').unlink(missing_ok=True)
+                self.job = None
+            elif job['status'] in ('uploading', 'running'):
+                self.stop_file(job).touch()
+                self.update(stopping=True)
+            return self.snapshot()
+
+    def reserve(self, name, uploading=False, kind='asr', asr_mode='both', language=None, hevc_tags=()):
         with self.lock:
             if self.job and self.job['status'] in ('uploading', 'running'):
                 raise BusyError('Another item is being processed. Please wait for it to finish.')
             self.job = dict(id=uuid.uuid4().hex, name=name, status='uploading' if uploading else 'running',
                             stage='upload' if uploading else 'starting', message='Receiving video…' if uploading else 'Starting…',
                             lesson=None, kind=kind, audio_ids=[], audio_day=None, created=time.time())
-            if kind == 'asr':
+            if kind in ('asr', 'text'):
                 self.job['asr_mode'] = asr_mode
+                self.job['language'] = language or ('auto' if kind == 'text' else 'en')
+            if kind == 'asr' and hevc_tags:
+                self.job['hevc_tags'] = hevc_tags
+            if kind == 'text':
+                self.job['uploaded'] = uploading
             self.update()
             return self.snapshot()
 
@@ -174,9 +232,21 @@ class Jobs:
                 changes['percentages'] = percentages
         self.update(persist='lesson' in changes or 'audio_ids' in changes, **changes)
 
+    def clean_text_files(self, job):
+        if not re.fullmatch(r'[a-f0-9]{32}', job['id']):
+            raise ValueError('Invalid transcription job.')
+        (self.directory / (job['id'] + '.txt')).unlink(missing_ok=True)
+        # Only browser uploads have a temporary source owned by this job.
+        folder = self.directory / job['id']
+        if job.get('uploaded') and folder.is_dir() and folder.resolve() == folder:
+            source = folder / ('source' + Path(job['name']).suffix.lower())
+            source.unlink(missing_ok=True)
+            folder.rmdir()
+
     def run(self, source, source_stamp=None):
         job = self.snapshot()
         log = self.directory / (job['id'] + '.log')
+        text_output = self.directory / (job['id'] + '.txt') if job['kind'] == 'text' else None
         try:
             if job.get('kind') in ('tts', 'tts_model', 'tts_unload'):
                 with log.open('w', encoding='utf-8') as output:
@@ -201,6 +271,13 @@ class Jobs:
             self.session.unload()
             env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', HF_HUB_OFFLINE='1')
             env.pop('SPEAK_KING_IMPORT_TOKEN', None)
+            env.pop('SPEAK_KING_STOP_FILE', None)
+            stop_file = self.stop_file(job) if job['kind'] in VIDEO_JOBS else None
+            if stop_file:
+                env['SPEAK_KING_STOP_FILE'] = str(stop_file)
+                if stop_file.exists():
+                    self.finish_video_stop(job)
+                    return
             if source_stamp is not None:
                 env['SPEAK_KING_IMPORT_STAMP'] = json.dumps(source_stamp)
             command = [sys.executable, '-B', '-u', str(ROOT / 'app' / 'workflow.py'), source, '--no-open']
@@ -209,6 +286,12 @@ class Jobs:
                 command.append('--reference-only')
             elif mode != 'both':
                 command.extend(('--asr-mode', mode))
+            if text_output:
+                command.extend(('--text-output', str(text_output), '--language', job['language']))
+            elif job['kind'] == 'asr':
+                command.extend(('--language', job.get('language', 'en')))
+                for tag in job.get('hevc_tags', ()):
+                    command.extend(('--hevc-tag', tag))
             with log.open('w', encoding='utf-8') as output:
                 with subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
@@ -218,19 +301,90 @@ class Jobs:
                         output.flush()
                         self.consume(line)
                     result = process.wait()
-            finished = self.snapshot()
-            reference = finished.get('models', {}).get('reference', {}).get('status')
-            if result and not (finished['lesson'] and reference == 'error'):
-                message = finished.get('models', {}).get(ASR_MODES[mode], {}).get('detail') or finished['message']
-                self.update(status='error', message=message if message.startswith('Error:') else 'Processing stopped. ' + message)
-            elif not finished['lesson']:
-                self.update(status='error', message='Processing finished without producing a video project.')
-            else:
-                message = {'complete': 'The video and reference transcript are ready.',
-                           'error': 'Your video is ready. The reference transcript could not finish.'}.get(reference, 'Your video is ready.')
-                self.update(status='complete', stage='complete', message=message)
+            with self.lock:
+                if stop_file and stop_file.exists():
+                    self.finish_video_stop(job)
+                    return
+                self.finish_run(job, mode, text_output, result)
         except Exception as error:
-            self.update(status='error', message=str(error))
+            with self.lock:
+                if job['kind'] in VIDEO_JOBS and self.stop_file(job).exists():
+                    self.finish_video_stop(job)
+                else:
+                    self.update(status='error', message=str(error))
+        finally:
+            if text_output:
+                self.clean_text_files(job)
+
+    def finish_run(self, job, mode, text_output, result):
+        finished = self.snapshot()
+        reference = finished.get('models', {}).get('reference', {}).get('status')
+        if result and not (finished['lesson'] and reference == 'error'):
+            message = finished.get('models', {}).get(ASR_MODES[mode], {}).get('detail') or finished['message']
+            self.update(status='error', message=message if message.startswith('Error:') else 'Processing stopped. ' + message)
+        elif text_output:
+            text = text_output.read_text(encoding='utf-8').strip()
+            if not text:
+                raise ValueError('No speech was detected in this file.')
+            entry = {key: job[key] for key in ('id', 'name', 'asr_mode', 'language', 'created')}
+            entry.update(schema='english-listening/text/1', text=text)
+            with self.lock:
+                tts_library.write_json(transcript_path(job['id']), entry)
+                self.update(status='complete', stage='complete', message='Your transcript is ready.')
+        elif not finished['lesson']:
+            self.update(status='error', message='Processing finished without producing a video project.')
+        else:
+            message = {'complete': 'The video and reference transcript are ready.',
+                       'error': 'Your video is ready. The reference transcript could not finish.'}.get(reference, 'Your video is ready.')
+            self.update(status='complete', stage='complete', message=message)
+
+
+def transcript_path(item_id):
+    if not isinstance(item_id, str) or not re.fullmatch(r'[a-f0-9]{32}', item_id):
+        raise ValueError('Choose a saved transcript.')
+    folder = projects_path(ROOT) / 'transcripts'
+    path = folder / (item_id + '.json')
+    if folder.resolve() != folder or path.is_symlink():
+        raise ValueError('Choose a transcript inside the library.')
+    return path
+
+
+def read_transcript(item_id):
+    entry = json.loads(transcript_path(item_id).read_text(encoding='utf-8'))
+    if (not isinstance(entry, dict) or entry.get('schema') != 'english-listening/text/1'
+            or entry.get('id') != item_id or not isinstance(entry.get('text'), str)
+            or not isinstance(entry.get('name'), str) or not isinstance(entry.get('created'), (int, float))):
+        raise ValueError('Invalid transcript.')
+    return entry
+
+
+def transcripts():
+    entries = []
+    for path in (projects_path(ROOT) / 'transcripts').glob('*.json'):
+        try:
+            entry = read_transcript(path.stem)
+        except (OSError, ValueError):
+            continue
+        entry['preview'] = entry.pop('text')[:140]
+        entries.append(entry)
+    return sorted(entries, key=lambda entry: entry['created'], reverse=True)
+
+
+def delete_transcript(data, jobs):
+    if not isinstance(data, dict) or data.get('confirmed') is not True:
+        raise ValueError('Confirm permanent deletion first.')
+    item_id = data.get('id')
+    with jobs.lock:
+        path = transcript_path(item_id)
+        if jobs.job and jobs.job['id'] == item_id and jobs.job['status'] in ('uploading', 'running'):
+            raise BusyError('This transcript is still being created.')
+        if path.exists():
+            read_transcript(item_id)
+            path.unlink()
+        if jobs.job and jobs.job['id'] == item_id and jobs.job['kind'] == 'text':
+            (jobs.directory / 'job.json').unlink(missing_ok=True)
+            jobs.job = None
+    return dict(deleted=item_id)
 
 
 def catalog():
@@ -340,6 +494,19 @@ class LocalServer(ThreadingHTTPServer):
                 'asr_modes': {mode: base_status(INSTALL_ROOT, mode) for mode in ASR_MODES}}
 
 
+def supported_hevc_tags(value):
+    tags = value.split(',') if isinstance(value, str) else ()
+    return [tag for tag in ('hev1', 'hvc1') if tag in tags]
+
+
+def video_language(selection):
+    if selection is None:
+        return 'en'
+    if selection not in ('auto', 'vi', 'en'):
+        raise ValueError('Choose a spoken language.')
+    return selection
+
+
 def video_mode(selection, source_type):
     if selection is not None and (not isinstance(selection, str) or selection not in ASR_MODES):
         raise ValueError('Choose a speech-to-text model.')
@@ -393,6 +560,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, self.server.jobs.session.snapshot())
         if path == '/api/catalog':
             return self.json(200, catalog())
+        if path == '/api/projects/export':
+            return self.export_project(parse_qs(urlsplit(self.path).query).get('folder', [''])[0])
+        if path == '/api/transcripts':
+            return self.json(200, transcripts())
+        if path.startswith('/api/transcripts/'):
+            try:
+                return self.json(200, read_transcript(path.removeprefix('/api/transcripts/')))
+            except (OSError, ValueError):
+                return self.json(404, {'error': 'Transcript unavailable. Refresh the library.'})
         if path == '/api/watch-progress':
             return self.json(200, self.server.jobs.watch_progress())
         if path == '/api/tts/models':
@@ -477,6 +653,34 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
+    def export_project(self, folder):
+        from project_export import open_export, write_zip
+
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return self.json(403, {'error': 'Export a video from the local app.'})
+        with ExitStack() as stack:
+            try:
+                projects = (projects_path(ROOT) / 'asr').resolve(strict=True)
+                if not projects.is_relative_to(app_home(ROOT).resolve()):
+                    raise ValueError('The video library must be inside the app folder.')
+                export = stack.enter_context(open_export(projects, folder))
+            except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+                return self.json(404, {'error': f'Could not export this video. {error}'})
+            filename = quote(export[0] + '.zip', safe='')
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/zip')
+            self.send_header('Content-Disposition', f"attachment; filename=video.zip; filename*=UTF-8''{filename}")
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            if self.command != 'HEAD':
+                try:
+                    write_zip(self.wfile, *export)
+                except OSError:
+                    pass
+
     def range_error(self, size):
         self.send_response(416)
         self.send_header('Content-Range', f'bytes */{size}')
@@ -500,9 +704,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlsplit(self.path)
-        native_move = parsed.path == '/api/create/move'
+        native_import = parsed.path in ('/api/create/move', '/api/create/read')
         authorized = self.headers.get('Origin') == self.server.origin
-        if native_move:
+        if native_import:
             provided = self.headers.get('X-Speak-King-Import', '').encode('utf-8')
             authorized = bool(IMPORT_TOKEN and compare_digest(provided, IMPORT_TOKEN.encode('utf-8')))
         if not self.valid_host() or not authorized:
@@ -516,6 +720,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('The playback request is too long.')
                 self.server.jobs.save_watch_progress(json.loads(self.rfile.read(length)))
                 return self.json(200, {'saved': True})
+            if parsed.path in ('/api/create/stop', '/api/create/dismiss'):
+                if length > 4096:
+                    raise ValueError('The task request is too long.')
+                data = json.loads(self.rfile.read(length))
+                job = self.server.jobs.video_action(data, dismiss=parsed.path.endswith('/dismiss'))
+                return self.json(200, {'job': job})
+            if parsed.path == '/api/transcripts/delete':
+                if length > 4096:
+                    raise ValueError('The deletion request is too long.')
+                return self.json(200, delete_transcript(json.loads(self.rfile.read(length)), self.server.jobs))
             if parsed.path == '/api/projects/delete':
                 if length > 4096:
                     raise ValueError('The project request is too long.')
@@ -603,7 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Enter a valid HTTP or HTTPS video link.')
                 with self.server.jobs.lock:
                     mode = video_mode(data.get('asr_mode'), 'url')
-                    job = self.server.jobs.reserve(url, asr_mode=mode)
+                    job = self.server.jobs.reserve(url, asr_mode=mode, language=video_language(data.get('language')),
+                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')))
                 self.server.jobs.start(url)
                 return self.json(202, {'job': job})
             if parsed.path == '/api/create/reference':
@@ -627,10 +842,11 @@ class Handler(BaseHTTPRequestHandler):
                     from workflow import find_ffmpeg
                     if find_ffmpeg() is None:
                         raise ValueError('Install the video tools before running the reference pass.')
-                    job = self.server.jobs.reserve(lesson.get('title') or folder, kind='asr_reference')
-                self.server.jobs.start(transcript)
-                return self.json(202, {'job': job})
-            if native_move:
+                    self.server.jobs.reserve(lesson.get('title') or folder, kind='asr_reference')
+                    self.server.jobs.update(lesson=folder)
+                    self.server.jobs.start(transcript)
+                return self.json(202, {'job': self.server.jobs.snapshot()})
+            if native_import:
                 if length > 65536:
                     raise ValueError('The video path is too long.')
                 from workflow import local_source_stamp
@@ -638,6 +854,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(data, dict) or not isinstance(data.get('path'), str):
                     raise ValueError('Choose a video file.')
                 path = Path(data['path'])
+                if parsed.path == '/api/create/read':
+                    if not path.is_absolute() or not path.is_file():
+                        raise ValueError('Select an audio or video file.')
+                    with self.server.jobs.lock:
+                        self.reserve_text(path.name, data.get('asr_mode'), data.get('language'), uploading=False)
+                        self.server.jobs.start(path)
+                    return self.json(202, {'job': self.server.jobs.snapshot()})
                 if not path.is_absolute() or path.suffix.lower() not in VIDEO_EXTENSIONS:
                     raise ValueError('Choose a video file.')
                 stamp = local_source_stamp(path)
@@ -646,41 +869,65 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('This video is already in the library.')
                 with self.server.jobs.lock:
                     mode = video_mode(data.get('asr_mode'), 'video')
-                    job = self.server.jobs.reserve(path.name, asr_mode=mode)
+                    job = self.server.jobs.reserve(path.name, asr_mode=mode, language=video_language(data.get('language')),
+                                                   hevc_tags=supported_hevc_tags(data.get('hevc_tags')))
                     self.server.jobs.start(path, source_stamp=stamp)
                 return self.json(202, {'job': self.server.jobs.snapshot()})
-            if parsed.path == '/api/create/video':
+            if parsed.path in ('/api/create/video', '/api/create/text'):
+                text_only = parsed.path == '/api/create/text'
                 query = parse_qs(parsed.query, keep_blank_values=True)
                 name = query.get('name', ['video.mp4'])[0]
-                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')[:180]
-                if Path(name).suffix.lower() not in VIDEO_EXTENSIONS:
+                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')
+                if not text_only:
+                    name = name[:180]
+                if not text_only and Path(name).suffix.lower() not in VIDEO_EXTENSIONS:
                     return self.reject_post(400, 'Choose a video file.')
                 if length + 64 * 1024 * 1024 > shutil.disk_usage(self.server.jobs.directory).free:
-                    raise ValueError('There is not enough free space for this video.')
+                    raise ValueError('There is not enough free space for this file.')
                 with self.server.jobs.lock:
                     try:
-                        mode = video_mode(query.get('asr_mode', [None])[0], 'video')
+                        selection = query.get('asr_mode', [None])[0]
+                        if text_only:
+                            job = self.reserve_text(name, selection, query.get('language', ['auto'])[0], uploading=True)
+                        else:
+                            mode = video_mode(selection, 'video')
+                            job = self.server.jobs.reserve(name, uploading=True, asr_mode=mode,
+                                                           language=video_language(query.get('language', [None])[0]),
+                                                           hevc_tags=supported_hevc_tags(query.get('hevc_tags', [''])[0]))
                     except ValueError as error:
                         return self.reject_post(400, str(error))
-                    job = self.server.jobs.reserve(name, uploading=True, asr_mode=mode)
                 folder = self.server.jobs.directory / job['id']
                 from workflow import folder_label
-                target = folder / (folder_label(Path(name).stem) + Path(name).suffix.lower())
+                stem = 'source' if text_only else folder_label(Path(name).stem)
+                target = folder / (stem + Path(name).suffix.lower())
+                stop_file = None if text_only else self.server.jobs.stop_file(job)
                 try:
                     folder.mkdir()
                     with target.open('wb') as output:
                         remaining = length
                         while remaining:
+                            if stop_file and stop_file.exists():
+                                break
                             block = self.rfile.read(min(remaining, 1024 * 1024))
                             if not block:
-                                raise ValueError('The video upload was interrupted. Select it again to retry.')
+                                raise ValueError('The upload was interrupted. Select the file again to retry.')
                             output.write(block)
                             remaining -= len(block)
-                    self.server.jobs.start(target)
+                    with self.server.jobs.lock:
+                        if stop_file and stop_file.exists():
+                            self.server.jobs.finish_video_stop(job)
+                        else:
+                            self.server.jobs.start(target)
                 except Exception as error:
-                    target.unlink(missing_ok=True)
-                    self.server.jobs.update(status='error', message=str(error))
-                    raise
+                    with self.server.jobs.lock:
+                        if stop_file and stop_file.exists():
+                            self.server.jobs.finish_video_stop(job)
+                        else:
+                            target.unlink(missing_ok=True)
+                            if folder.is_dir():
+                                folder.rmdir()
+                            self.server.jobs.update(status='error', message=str(error))
+                            raise
                 return self.json(202, {'job': self.server.jobs.snapshot()})
             return self.json(404, {'error': 'Unknown action.'})
         except BusyError as error:
@@ -689,6 +936,15 @@ class Handler(BaseHTTPRequestHandler):
             self.json(400, {'error': str(error)})
         except OSError as error:
             self.json(500, {'error': str(error)})
+
+
+    def reserve_text(self, name, mode, language, *, uploading):
+        if Path(name).suffix.lower() not in VIDEO_EXTENSIONS | AUDIO_EXTENSIONS:
+            raise ValueError('Choose an audio or video file.')
+        if mode not in ('nano', 'full') or language not in ('auto', 'vi', 'en'):
+            raise ValueError('Choose a transcription model and language.')
+        video_mode(mode, 'video')
+        return self.server.jobs.reserve(name, uploading=uploading, kind='text', asr_mode=mode, language=language)
 
 
 def main():

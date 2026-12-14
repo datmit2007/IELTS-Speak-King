@@ -1463,7 +1463,8 @@ if (chapters.length) {
 document.querySelector('#lesson-panel-close').addEventListener('click', () => {
     setCaptions('off');
 });
-syncSidePanel();
+if (lessonData.offline) setCaptions('transcript');
+else syncSidePanel();
 
 function refreshFullscreenButton() {
     const label = expanded() ? 'Exit full screen' : 'Full screen';

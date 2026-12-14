@@ -8,7 +8,7 @@ import tempfile
 import uuid
 import wave
 
-from app_paths import INSTALL_ROOT, SOURCE_ROOT, TTS_ROOT, projects_path, tts_python
+from app_paths import HIGGS_DIRECTORY, INSTALL_ROOT, SOURCE_ROOT, TTS_ROOT, WINDOWS, app_home, projects_path, tts_python
 from resources import COMPONENTS, MODEL_ROOT, component_ready, installed_component
 
 ROOT = SOURCE_ROOT
@@ -21,6 +21,7 @@ MODELS = {
     'chatterbox': ('Chatterbox', 'Chatterbox'),
     'qwen3': ('Qwen3', 'QwenTTS'),
     'qwen3_design': ('Qwen3 VoiceDesign', 'QwenTTS'),
+    **({'higgs': ('Higgs', HIGGS_DIRECTORY)} if WINDOWS else {}),
 }
 VOICE_PRESETS = {
     'Natural': 'A young adult male voice with a warm, clear tone and a standard American English accent. Speak naturally, like a relaxed conversation with a friend.',
@@ -59,10 +60,19 @@ def voice_design_options():
 
 
 def model_options():
-    return [dict(id=key, name=label, available=tts_python(key).is_file() and SHADOWING_SCRIPT.is_file()
-                 and (key == 'chatterbox' or not INSTALL_ROOT or installed_component(INSTALL_ROOT, 'qwen-runtime'))
-                 and component_ready(key, TTS_ROOT / COMPONENTS[key][0].relative_to(MODEL_ROOT)))
-            for key, (label, _) in MODELS.items()]
+    options = []
+    for key, (label, _) in MODELS.items():
+        if key == 'higgs':
+            available = (installed_component(app_home(), key)
+                         and installed_component(app_home(), key + '-runtime'))
+        else:
+            available = ((key == 'chatterbox' or not INSTALL_ROOT or installed_component(INSTALL_ROOT, 'qwen-runtime'))
+                         and component_ready(key, TTS_ROOT / COMPONENTS[key][0].relative_to(MODEL_ROOT)))
+        model = dict(id=key, name=label, available=available and tts_python(key).is_file() and SHADOWING_SCRIPT.is_file())
+        if key == 'higgs':
+            model['requires_reference_transcript'] = True
+        options.append(model)
+    return options
 
 
 def read_reference_voice(voice_id):
@@ -86,7 +96,7 @@ def reference_voice_options():
             voice = read_reference_voice(metadata.parent.name)
         except ValueError:
             continue
-        voices.append(dict(id=voice['id'], name=voice['name']))
+        voices.append(dict(id=voice['id'], name=voice['name'], has_transcript=bool(voice['transcript'].strip())))
     return sorted(voices, key=lambda voice: (voice['id'] != DEFAULT_REFERENCE, voice['name'].casefold(), voice['id']))
 
 
@@ -119,12 +129,13 @@ def add_reference_voice(name, transcript, audio):
         (folder / 'reference.wav').write_bytes(audio)
         write_json(folder / 'voice.json', dict(name=name, transcript=transcript))
         folder.rename(REFERENCE_ROOT / identity)
-    return dict(id=identity, name=name)
+    return dict(id=identity, name=name, has_transcript=bool(transcript))
 
 
 def validate_request(data):
-    if not isinstance(data, dict) or data.get('model') not in MODELS:
-        raise ValueError('Choose Chatterbox or Qwen3.')
+    key = data.get('model') if isinstance(data, dict) else None
+    if not isinstance(key, str) or key not in MODELS:
+        raise ValueError('Choose a voice model.')
     text = data.get('text')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('Enter at least one sentence.')
@@ -135,11 +146,14 @@ def validate_request(data):
         raise ValueError('Use at most 20 lines, with up to 2,000 characters per line.')
     if any(line.startswith('/') for line in texts) or '\x00' in text:
         raise ValueError('Enter speech text, without console commands beginning with /.')
-    result = dict(model=data['model'], texts=texts)
-    if data['model'] == 'qwen3_design':
+    result = dict(model=key, texts=texts)
+    if key == 'qwen3_design':
         result['voice_design'] = validate_voice_design(data['voice_design']) if 'voice_design' in data else default_voice_design()
-    elif 'reference_voice' in data:
-        result['reference_voice'] = read_reference_voice(data['reference_voice'])['id']
+    elif 'reference_voice' in data or key == 'higgs':
+        voice = read_reference_voice(data.get('reference_voice', DEFAULT_REFERENCE))
+        if key == 'higgs' and not voice['transcript'].strip():
+            raise ValueError('Higgs needs the words spoken in the reference recording.')
+        result['reference_voice'] = voice['id']
     return result
 
 
@@ -161,7 +175,8 @@ def read_entry(path):
             or data.get('date') != path.parent.name or data.get('media') != path.stem + '.wav'
             or not path.with_suffix('.wav').is_file()):
         raise ValueError('Invalid audio entry.')
-    if (data.get('model') not in MODELS or not isinstance(data.get('model_name'), str)
+    if (not isinstance(data.get('model'), str) or not data['model'].strip()
+            or not isinstance(data.get('model_name'), str) or not data['model_name'].strip()
             or not isinstance(data.get('text'), str) or not data['text'].strip()
             or not isinstance(data.get('duration_ms'), (int, float)) or data['duration_ms'] <= 0):
         raise ValueError('Incomplete audio metadata.')

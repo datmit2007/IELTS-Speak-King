@@ -1,5 +1,11 @@
 (() => {
     const descriptions = {
+        nano:'Faster transcription',
+        full:'Higher accuracy',
+        both:'Watch after Nano finishes. Compare both transcripts later.',
+        chatterbox:'Reference voice',
+        qwen3:'Reference voice or VoiceDesign',
+        higgs:'Reference voice with a transcript',
         clone:'Match the saved voice recording',
         design:'Use your saved voice description',
         Natural:'Warm, relaxed American male voice',
@@ -89,7 +95,8 @@
             trigger.disabled = select.disabled || ![...select.options].some(option => !option.disabled);
             const selected = select.selectedOptions[0];
             value.textContent = selected?.textContent || select.dataset.emptyLabel || 'Choose an option';
-            const next = JSON.stringify([select.value, ...[...select.options].map(option => [option.value, option.textContent, option.disabled])]);
+            const options = [...select.options].filter(option => !option.hidden);
+            const next = JSON.stringify([select.value, ...options.map(option => [option.value, option.textContent, option.disabled])]);
             if (next === signature) {
                 if (opened === picker) position();
                 return;
@@ -97,7 +104,7 @@
             signature = next;
             const hadFocus = menu.contains(document.activeElement);
             menu.replaceChildren();
-            for (const option of select.options) {
+            for (const option of options) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'option-row';

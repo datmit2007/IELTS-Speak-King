@@ -55,13 +55,36 @@ class ResourceTests(unittest.TestCase):
         until = monotonic() + 5
         while monotonic() < until:
             result = self.downloads.snapshot()['download']
-            if result['status'] not in ('downloading', 'installing'):
+            if result['status'] not in resources.BUSY_STATES:
                 return result
             sleep(0.01)
         self.fail('Resource transfer did not finish.')
 
     def pack(self, key):
         return next(pack for pack in self.downloads.snapshot()['packs'] if pack['id'] == key)
+
+    @unittest.skipUnless('higgs' in resources.PACKS, 'Higgs runs on Windows')
+    def test_higgs_requires_app_pack_and_uses_standard_download(self):
+        self.put_files('higgs-runtime')
+        weights = archive(component_files('higgs'))
+        self.configure(higgs=weights)
+        pack = self.pack('higgs')
+        self.assertFalse(pack['available'])
+        self.assertTrue(pack['downloadable'])
+        self.assertEqual(pack['bytes'], len(weights))
+
+        class Response(BytesIO):
+            def geturl(self):
+                return 'https://example.invalid/higgs'
+
+        with patch.object(resources, 'urlopen', return_value=Response(weights)) as request:
+            self.downloads.start('higgs')
+            self.assertEqual(self.transfer()['status'], 'complete')
+        request.assert_called_once_with('https://example.invalid/higgs', timeout=30)
+        self.assertTrue(self.pack('higgs')['available'])
+        self.downloads.remove('higgs')
+        self.assertEqual(self.transfer()['status'], 'removed')
+        self.assertFalse(self.pack('higgs')['available'])
 
     def test_qwen_modes_report_only_their_own_missing_files_and_share_runtime(self):
         self.put_files('qwen3_design')

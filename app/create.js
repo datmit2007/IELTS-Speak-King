@@ -3,11 +3,20 @@
     const dialog = document.querySelector('#create-dialog');
     const form = document.querySelector('#create-form');
     const fileInput = document.querySelector('#create-file');
+    const videoAccept = fileInput.accept;
+    const textOnly = () => form.elements.output.value === 'text';
+    const language = document.querySelector('#text-language');
+    const spokenLanguages = {video:'en', text:'auto'};
+    const textModel = document.querySelector('#text-model');
+    const audioFile = /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|wma|aif|aiff|amr|mka|weba|caf|m4b)$/i;
     const urlInput = document.querySelector('#create-url');
     const drop = document.querySelector('#create-drop');
     const submit = document.querySelector('#create-submit');
     const webview = window.chrome?.webview;
     const macVideo = window.webkit?.messageHandlers?.speakKingVideo;
+    const videoProbe = document.createElement('video');
+    const hevcTags = ['hev1', 'hvc1'].filter(tag =>
+        videoProbe.canPlayType('video/mp4; codecs="' + tag + '.1.6.L153.B0, mp4a.40.2"') === 'probably').join(',');
     const windowsMove = window.speakKingDesktop && typeof webview?.postMessageWithAdditionalObjects === 'function';
     const error = document.querySelector('#create-error');
     const progress = document.querySelector('#create-progress');
@@ -17,6 +26,8 @@
     const videoTasks = [...videoActivity.querySelectorAll('[data-task]')];
     const watch = document.querySelector('#create-watch');
     const retry = document.querySelector('#create-retry');
+    const stop = document.querySelector('#create-stop');
+    const dismiss = document.querySelector('#create-dismiss');
     const referenceButton = document.querySelector('#create-reference');
     const ttsForm = document.querySelector('#tts-form');
     const ttsModel = ttsForm.elements['tts-model'];
@@ -93,21 +104,28 @@
     let pollTimer;
     let autoOpenId = '';
     let loadedLesson = '';
+    let videoActionPending = false;
+    let jobRequestVersion = 0;
     const busy = () => sending || ['uploading', 'running'].includes(job?.status) || ['loading', 'generating', 'unloading'].includes(session?.status);
     const modelReady = () => session?.status === 'ready';
     const isTTSJob = () => job?.kind?.startsWith('tts');
     const showError = message => { error.textContent = message; error.hidden = !message; };
     const watchURL = folder => '#watch=' + encodeURIComponent(folder);
     const modelKey = () => ttsModel.value === 'qwen3' && ttsVoice.value === 'design' ? 'qwen3_design' : ttsModel.value;
-    const modelAvailable = () => models.find(model => model.id === modelKey())?.available;
+    const selectedModel = () => models.find(model => model.id === modelKey());
+    const modelAvailable = () => selectedModel()?.available;
+    const needsTranscript = () => selectedModel()?.requires_reference_transcript === true;
     const pack = key => resources?.packs.find(item => item.id === key);
-    const asrMode = () => file?.native ? 'both' : form.elements['asr-mode'].value;
+    const asrMode = () => textOnly() ? textModel.value : file?.native ? 'both' : form.elements['asr-mode'].value;
     const asrAvailability = () => resources?.asr_modes?.[asrMode()];
     const referenceReady = () => pack('reference')?.available;
     const referenceMissing = () => job?.models?.reference?.detail === 'pack-missing';
-    const referenceNeedsAttention = () => job?.status === 'complete' && job.lesson &&
-        (referenceMissing() || job.models?.reference?.status === 'error');
-    const videoSourceReady = () => asrAvailability()?.[file ? 'video' : 'url'] === true;
+    const videoJob = () => ['asr', 'asr_reference'].includes(job?.kind);
+    const stoppedJob = () => ['error', 'stopped'].includes(job?.status);
+    const referenceNeedsAttention = () => job?.lesson && (
+        (job.status === 'complete' && (referenceMissing() || job.models?.reference?.status === 'error')) ||
+        (job.status === 'stopped' && (job.kind === 'asr_reference' || job.asr_mode === 'both')));
+    const videoSourceReady = () => asrAvailability()?.[file || textOnly() ? 'video' : 'url'] === true;
     const sentenceLines = () => ttsText.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const audioToken = () => job?.id + ':' + (job?.audio_ids?.length || 0);
     const audioURL = (audio = job) => '#audio=' + audio.audio_day + '&clip=' + audio.audio_ids[audio.audio_ids.length - 1];
@@ -119,13 +137,19 @@
         try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
     }
     function setReferenceVoices(voices, preferred = referenceVoice.value || draft?.reference) {
-        referenceVoice.replaceChildren(...voices.map(voice => new Option(voice.name, voice.id)));
+        referenceVoice.replaceChildren(...voices.map(referenceOption));
         if (voices.some(voice => voice.id === preferred)) referenceVoice.value = preferred;
         referenceVoice.optionPicker?.refresh();
     }
 
+    function referenceOption(voice) {
+        const option = new Option(voice.name, voice.id);
+        option.dataset.hasTranscript = String(voice.has_transcript === true);
+        return option;
+    }
+
     function setModel(key) {
-        ttsModel.value = key === 'chatterbox' ? 'chatterbox' : 'qwen3';
+        ttsModel.value = key === 'qwen3_design' ? 'qwen3' : key;
         ttsVoice.value = key === 'qwen3_design' ? 'design' : 'clone';
     }
     function placeActions() {
@@ -156,8 +180,9 @@
             const isVideo = key === 'video';
             let state = isVideo ? hasVideo ? 'complete' : status === 'error' ? 'error' : 'working'
                 : model?.status || (status === 'complete' || (hasVideo && key !== 'reference') ? 'complete' : 'queued');
+            if (status === 'stopped' && !['complete', 'skipped'].includes(state)) state = 'stopped';
             if (status === 'error' && !['complete', 'skipped', 'error'].includes(state)) state = 'stopped';
-            let label = isVideo ? hasVideo ? 'Ready to watch' : status === 'error' ? 'Stopped'
+            let label = isVideo ? hasVideo ? 'Ready to watch' : ['error', 'stopped'].includes(status) ? 'Stopped'
                 : videoLabels[stage] || (uploadPercent !== null ? 'Receiving video' : 'Getting video')
                 : modelLabels[state] || (status === 'error' ? 'Stopped' : 'Waiting to start');
             if (key === 'reference' && model?.detail === 'pack-missing') label = 'Skipped · pack not installed';
@@ -204,12 +229,12 @@
             downloading ? 'Installation in progress. You can keep writing your sentences.'
                 : selected?.available ? 'Restore the bundled Python runtime to use this model.'
                 : selected?.partial ? 'Download the remaining files to use this model.' : 'Download this model to create audio with it.',
-            modelKey(), downloading ? 'View download' : selected?.available ? '' : 'Get model');
+            modelKey(), downloading ? 'View download' : selected?.downloadable ? 'Get model' : '');
     }
 
     function render() {
         const active = busy();
-        document.querySelector('#asr-options').hidden = !!file?.native;
+        document.querySelector('#asr-options').hidden = textOnly() || !!file?.native;
         if (active) mode = 'job';
         const preparingModel = pendingModelAction === 'load' || (!pendingModelAction && job?.kind === 'tts_model' && job.status === 'running');
         const isTTS = mode === 'job' ? isTTSJob() || (!job && creationType === 'tts') : creationType === 'tts';
@@ -219,23 +244,29 @@
         progress.hidden = mode !== 'job' || preparingModel;
         document.querySelector('#tts-loading').hidden = !preparingModel;
         document.querySelector('#tts-loading-title').textContent = (models.find(model => model.id === (pendingModelAction === 'load' ? modelKey() : job?.model))?.name || 'Voice model') + ' loading…';
-        document.querySelector('#tts-model-options').hidden = preparingModel;
-        document.querySelector('#tts-voice-settings').hidden = preparingModel;
+        document.querySelector('#tts-model-field').hidden = preparingModel;
+        ttsModel.optionPicker.refresh();
+        document.querySelector('#tts-voice-settings').hidden = preparingModel || (modelKey() === 'higgs' && !modelAvailable());
         resultPanel.hidden = mode !== 'result' || !lastAudio;
         for (const tab of [asrTab, ttsTab]) {
             const selected = tab === (creationType === 'tts' ? ttsTab : asrTab);
             tab.setAttribute('aria-selected', String(selected));
             tab.tabIndex = selected ? 0 : -1;
         }
+        const textJob = job ? job.kind === 'text' : creationType === 'asr' && textOnly();
         document.querySelector('#create-title').textContent = mode === 'create' ? 'Create' :
-            isTTS || mode === 'result' ? 'Create audio' : 'Add a video';
-        submit.disabled = !connected || active || !videoSourceReady() || (!file && !urlInput.value.trim());
+            isTTS || mode === 'result' ? 'Create audio' : textJob ? 'Transcribe' : 'Add a video';
+        submit.disabled = !connected || active || !videoSourceReady() || (!file && (textOnly() || !urlInput.value.trim()));
         const lines = sentenceLines();
         const designing = modelKey() === 'qwen3_design';
-        const validVoice = designing ? voiceInstruction.value.trim() : referenceVoice.value;
+        const missingTranscript = needsTranscript() && referenceVoice.selectedOptions[0]?.dataset.hasTranscript !== 'true';
+        const validVoice = designing ? voiceInstruction.value.trim() : referenceVoice.value && !missingTranscript;
         ttsSubmit.disabled = !connected || active || uploadingReference || !lines.length || lines.length > 20 ||
             !modelAvailable() || !validVoice;
         document.querySelector('#tts-reference-field').hidden = designing;
+        document.querySelector('#voice-preset-field').hidden = !designing;
+        document.querySelector('#tts-reference-hint').hidden = !missingTranscript;
+        document.querySelector('#reference-transcript-optional').hidden = needsTranscript();
         referenceEditor.hidden = designing || preparingModel;
         referenceVoice.optionPicker?.refresh();
         referenceSave.disabled = !connected || active || uploadingReference;
@@ -254,8 +285,8 @@
         ttsSubmit.textContent = preparingModel ? 'Loading model…' : modelReady() && !sameModel ? 'Switch & generate' : 'Generate audio';
         for (const button of unloadButtons) button.disabled = !connected || active || !modelReady();
         const sessionVisible = session?.model && !['unloaded', 'error'].includes(session.status);
-        badge.hidden = !active && !sessionVisible && !referenceNeedsAttention() && job?.status !== 'error' && session?.status !== 'error';
-        badge.textContent = sessionVisible ? session.model_name + (session.status === 'ready' ? ' loaded' : session.status === 'loading' ? ' loading…' : session.status === 'unloading' ? ' unloading…' : ' working…') : active ? 'Processing…' : referenceNeedsAttention() ? 'Cohere reference' : 'Needs attention';
+        badge.hidden = !active && !sessionVisible && !referenceNeedsAttention() && !stoppedJob() && session?.status !== 'error';
+        badge.textContent = job?.stopping ? 'Stopping…' : sessionVisible ? session.model_name + (session.status === 'ready' ? ' loaded' : session.status === 'loading' ? ' loading…' : session.status === 'unloading' ? ' unloading…' : ' working…') : active ? 'Processing…' : referenceNeedsAttention() ? 'Cohere reference' : 'Needs attention';
         badge.title = sessionVisible ? 'Open model controls' : 'Open processing status';
         badge.dataset.active = String(active);
         badge.dataset.loaded = String(Boolean(sessionVisible));
@@ -267,19 +298,53 @@
             document.querySelector('#tts-result-text').textContent = lastAudio.texts?.join('\n') || '';
             document.querySelector('#tts-result-session').textContent = modelReady() ? session.model_name + ' stays loaded. Close this window or listen, then come back to create more.' : 'Your audio is saved in the library. Load a model when you want to create more.';
         }
+        stop.hidden = !videoJob() || !['uploading', 'running'].includes(job?.status);
+        stop.disabled = videoActionPending || Boolean(job?.stopping);
+        stop.textContent = job?.stopping ? 'Stopping…' : job?.lesson ? 'Stop reference pass' : 'Stop processing';
+        dismiss.hidden = !videoJob() || !(stoppedJob() ||
+            (job?.status === 'complete' && job.models?.reference?.status === 'error'));
+        dismiss.disabled = videoActionPending;
         if (!job && !sending) return;
         const status = job?.status || 'uploading';
+        if (textJob) {
+            const done = status === 'complete';
+            const failed = status === 'error';
+            const percent = uploadPercent ?? job?.percentages?.[job.asr_mode];
+            progress.querySelector('.create-progress-kicker').textContent = 'TEXT ONLY';
+            document.querySelector('#create-progress-title').textContent = failed ? 'Processing stopped' :
+                done ? 'Your transcript is ready' : status === 'uploading' ? 'Reading your file' :
+                job.models?.[job.asr_mode]?.status === 'transcribing' ? 'Transcribing' :
+                job.models?.[job.asr_mode] ? 'Loading model' : job.stage === 'audio' ? 'Extracting audio' : 'Preparing transcription';
+            document.querySelector('#create-source').textContent = job?.name || file?.name;
+            document.querySelector('#create-status').textContent = failed ? job.message : done ? 'Saved in Transcripts.' :
+                percent == null ? 'Processing on this computer.' : Math.round(percent) + '%';
+            document.querySelector('#create-log').textContent = job?.message || '';
+            videoActivity.hidden = true;
+            document.querySelector('.create-steps').hidden = true;
+            meter.hidden = failed || done;
+            if (percent == null) meter.removeAttribute('value');
+            else meter.value = percent;
+            retry.hidden = !failed;
+            referenceButton.hidden = true;
+            watch.hidden = !done;
+            watch.textContent = 'Open transcript';
+            watch.href = '#';
+            const background = document.querySelector('#create-background');
+            background.hidden = !active;
+            background.textContent = 'You can close this window. Processing will continue.';
+            return;
+        }
         const modelAction = ['tts_model', 'tts_unload'].includes(job?.kind);
         const stages = {upload:-1, starting:-1, download:0, preparing:1, audio:1, nano:2, full:2, rendering:2, reference:3, complete:4};
         const stage = isTTS ? ({tts_loading:0, tts_generating:1, complete:4}[job?.stage] ?? -1) : stages[job?.stage] ?? -1;
-        const titles = isTTS ? ['Loading your voice model', 'Generating your audio'] : ['Getting your video', 'Preparing your video', 'Creating the English transcript', 'Preparing the reference transcript'];
+        const titles = isTTS ? ['Loading your voice model', 'Generating your audio'] : ['Getting your video', 'Preparing your video', 'Creating the transcript', 'Preparing the reference transcript'];
         progress.querySelector('.create-progress-kicker').textContent = isTTS ? 'TEXT TO SPEECH' : 'VIDEO IMPORT';
-        document.querySelector('#create-progress-title').textContent = status === 'error' ? 'Processing stopped' : job?.kind === 'tts_unload' ? (status === 'complete' ? 'Model unloaded' : 'Releasing your model') : job?.kind === 'tts_model' ? (status === 'complete' ? 'Your model is ready' : 'Loading your voice model') : status === 'complete' || (!isTTS && job?.lesson) ? (isTTS ? 'Your audio is ready' : 'Your video is ready') : titles[Math.max(0, stage)] || 'Preparing your video';
+        document.querySelector('#create-progress-title').textContent = job?.stopping ? 'Stopping processing…' : stoppedJob() ? 'Processing stopped' : job?.kind === 'tts_unload' ? (status === 'complete' ? 'Model unloaded' : 'Releasing your model') : job?.kind === 'tts_model' ? (status === 'complete' ? 'Your model is ready' : 'Loading your voice model') : status === 'complete' || (!isTTS && job?.lesson) ? (isTTS ? 'Your audio is ready' : 'Your video is ready') : titles[Math.max(0, stage)] || 'Preparing your video';
         document.querySelector('#create-source').textContent = job?.name || file?.name || urlInput.value;
-        const message = status === 'error' ? job.message : isTTS ? status === 'complete' ? 'Audio saved with your original text and model name.' : job?.audio_ids?.length ? job.audio_ids.length + ' audio saved. The remaining sentences are still being generated.' : 'Generating speech on this computer.' : status === 'complete' ? job.message
+        const message = job?.stopping ? 'Stopping the current step…' : stoppedJob() ? job.message : isTTS ? status === 'complete' ? 'Audio saved with your original text and model name.' : job?.audio_ids?.length ? job.audio_ids.length + ' audio saved. The remaining sentences are still being generated.' : 'Generating speech on this computer.' : status === 'complete' ? job.message
             : job?.lesson ? (job?.asr_mode && job.asr_mode !== 'both' ? 'Your transcript is ready.'
                 : referenceMissing() ? 'Your video is ready. The reference pass is optional.' : 'You can watch the video while the reference pass runs.')
-            : stage === 2 ? 'The video opens as soon as the English transcript is ready.' : 'The first model loads while the video is being prepared.';
+            : stage === 2 ? 'The video opens as soon as the transcript is ready.' : 'The first model loads while the video is being prepared.';
         document.querySelector('#create-status').textContent = modelAction ? session?.message || job.message : message;
         const details = Object.values(job?.models || {}).filter(model => model.detail && model.detail !== 'pack-missing').map(model => model.detail);
         document.querySelector('#create-log').textContent = [job?.message || message, ...details].join('\n');
@@ -293,7 +358,7 @@
             step.dataset.state = number < stage ? 'done' : number === stage ? 'active' : 'pending';
         }
         document.querySelector('.create-steps').hidden = !isTTS || modelAction;
-        retry.hidden = status !== 'error';
+        retry.hidden = !stoppedJob() || (videoJob() && Boolean(job?.lesson));
         referenceButton.hidden = isTTS || !referenceNeedsAttention();
         referenceButton.textContent = referenceReady() ? 'Run reference pass' : 'Get Cohere 2.0';
         if (referenceReady()) delete referenceButton.dataset.resourcePack;
@@ -303,7 +368,7 @@
         if (isTTS && job?.audio_ids?.length) watch.href = audioURL();
         else if (job?.lesson) watch.href = watchURL(job.lesson);
         const background = document.querySelector('#create-background');
-        background.textContent = active ? 'You can close this window. Processing will continue.' : modelReady() ? 'Closing this window keeps your model loaded' : '';
+        background.textContent = job?.stopping ? '' : active ? 'You can close this window. Processing will continue.' : modelReady() ? 'Closing this window keeps your model loaded' : '';
         background.hidden = !background.textContent;
     }
 
@@ -321,13 +386,61 @@
     document.querySelector('#create-open').addEventListener('click', () => open());
     badge.addEventListener('click', () => {
         if (!busy() && session?.model) selectType('tts');
-        open(job?.status === 'error' || referenceNeedsAttention() ? 'job' : undefined);
+        open(stoppedJob() || referenceNeedsAttention() ? 'job' : undefined);
     });
     document.querySelector('#create-close').addEventListener('click', () => dialog.close());
-    watch.addEventListener('click', () => dialog.close());
+    watch.addEventListener('click', event => {
+        dialog.close();
+        if (job?.kind === 'text') {
+            event.preventDefault();
+            window.dispatchEvent(new CustomEvent('listening:transcript', {detail:job.id}));
+        }
+    });
     listen.addEventListener('click', () => dialog.close());
+    async function changeVideoJob(action) {
+        if (videoActionPending || !videoJob()) return;
+        videoActionPending = true;
+        jobRequestVersion++;
+        render();
+        try {
+            const result = await fetch('/api/create/' + action, {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({id:job.id})
+            }).then(responseJSON);
+            job = result.job;
+            autoOpenId = '';
+            if (action === 'dismiss') {
+                file = null;
+                fileInput.value = '';
+                urlInput.value = '';
+                resetVideoHint();
+                mode = 'create';
+                dialog.close();
+            }
+        } catch (failure) {
+            showError(failure.message);
+        } finally {
+            videoActionPending = false;
+            render();
+            void poll();
+        }
+    }
+    stop.addEventListener('click', () => changeVideoJob('stop'));
+    dismiss.addEventListener('click', () => changeVideoJob('dismiss'));
     retry.addEventListener('click', () => {
-        if (job?.asr_mode) form.elements['asr-mode'].value = job.asr_mode;
+        if (job?.kind === 'text') {
+            setOutput('text');
+            textModel.value = job.asr_mode;
+            language.value = spokenLanguages.text = job.language;
+            textModel.optionPicker.refresh();
+            language.optionPicker.refresh();
+        } else if (job?.asr_mode) {
+            setOutput('video');
+            language.value = spokenLanguages.video = job.language || 'en';
+            language.optionPicker.refresh();
+            form.elements['asr-mode'].value = job.asr_mode;
+            form.elements['asr-mode'].optionPicker.refresh();
+        }
         mode = 'create';
         selectType(isTTSJob() ? 'tts' : 'asr');
         showError('');
@@ -342,7 +455,7 @@
     });
     document.querySelector('#tts-change-model').addEventListener('click', () => {
         mode = 'create'; selectType('tts'); render();
-        ttsForm.querySelector('input[name="tts-model"]:checked')?.focus();
+        ttsModel.optionPicker.button.focus();
     });
     function selectType(type) {
         if (busy()) return;
@@ -365,7 +478,7 @@
         selectType(next);
         (next === 'tts' ? ttsTab : asrTab).focus();
     });
-    for (const input of [...ttsModel, ttsVoice, referenceVoice, ttsText]) input.addEventListener('input', () => { saveDraft(); render(); });
+    for (const input of [ttsModel, ttsVoice, referenceVoice, ttsText]) input.addEventListener('input', () => { saveDraft(); render(); });
     referenceFile.addEventListener('change', () => {
         if (!referenceName.value.trim() && referenceFile.files[0])
             referenceName.value = referenceFile.files[0].name.replace(/\.wav$/i, '').slice(0, 80);
@@ -383,6 +496,11 @@
             referenceStatus.textContent = 'Choose a WAV file up to 16 MiB.';
             return;
         }
+        if (needsTranscript() && !referenceTranscript.value.trim()) {
+            referenceStatus.textContent = 'Enter the words spoken in the reference recording.';
+            referenceTranscript.focus();
+            return;
+        }
         uploadingReference = true;
         referenceStatus.textContent = '';
         render();
@@ -391,7 +509,7 @@
             const voice = await fetch('/api/tts/reference-voices?' + fields, {
                 method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:audio,
             }).then(responseJSON);
-            referenceVoice.add(new Option(voice.name, voice.id));
+            referenceVoice.add(referenceOption(voice));
             referenceVoice.value = voice.id;
             referenceForm.reset();
             referenceEditor.open = false;
@@ -416,9 +534,35 @@
         saveDraft();
         render();
     });
+    function setOutput(value) {
+        form.elements.output.value = value;
+        const plain = textOnly();
+        document.querySelector('#text-options').hidden = !plain;
+        language.value = spokenLanguages[value];
+        language.optionPicker.refresh();
+        document.querySelector('#video-link-field').hidden = plain;
+        urlInput.disabled = plain;
+        fileInput.accept = plain ? videoAccept + ',audio/*,.m4a,.opus,.flac,.wma,.mka,.weba,.m4b' : videoAccept;
+        fileInput.setAttribute('aria-label', plain ? 'Select audio or video' : 'Select a video');
+        drop.querySelector('.create-file-button').textContent = plain ? 'Select file' : 'Select video';
+        submit.textContent = plain ? 'Transcribe' : 'Add video';
+        if (file && (plain ? file.native : audioFile.test(file.name))) {
+            fileInput.value = '';
+            file = null;
+        }
+        if (file) showFile();
+        else resetVideoHint();
+        showError('');
+        render();
+    }
     function resetVideoHint() {
         delete drop.dataset.selected;
-        document.querySelector('#create-file-name').textContent = macVideo ? 'Choose a video to move' : 'Drag and drop a video to upload';
+        if (textOnly()) {
+            document.querySelector('#create-file-name').textContent = 'Drag and drop audio or video here';
+            document.querySelector('#create-file-hint').textContent = 'Only the transcript is saved.';
+            return;
+        }
+        document.querySelector('#create-file-name').textContent = macVideo ? 'Choose a video to move' : 'Drag and drop a video here';
         document.querySelector('#create-file-hint').textContent = windowsMove || macVideo
             ? 'The original moves to your library after the video is ready.' : 'Choose a file, or paste a copied video';
     }
@@ -427,28 +571,46 @@
     function selectFile(selected) {
         if (busy()) return;
         if (!selected) return;
-        if (!/\.(mp4|webm|mkv|mov|avi|m4v|mpg|mpeg|wmv|ts|mts|m2ts|flv|ogv|3gp)$/i.test(selected.name)) {
-            if (selected.native) {
+        if (audioFile.test(selected.name) && !selected.native) setOutput('text');
+        else if (!/\.(mp4|webm|mkv|mov|avi|m4v|mpg|mpeg|wmv|ts|mts|m2ts|flv|ogv|3gp)$/i.test(selected.name)) {
+            if (selected.native || selected.windowsToken) {
                 file = null;
                 resetVideoHint();
                 render();
             }
-            showError('Choose a video file.');
+            showError(textOnly() ? 'Choose an audio or video file.' : 'Choose a video file.');
             return;
         }
         file = selected;
-        drop.dataset.selected = 'true';
         selectType('asr');
         urlInput.value = '';
-        document.querySelector('#create-file-name').textContent = file.name;
-        document.querySelector('#create-file-hint').textContent = new Intl.NumberFormat('en', {maximumFractionDigits:1}).format(file.size / 1024 / 1024)
-            + (windowsMove || file.native ? ' MB · Original moves to your library' : ' MB · A copy goes to your library');
+        showFile();
         showError('');
         render();
     }
+    function showFile() {
+        drop.dataset.selected = 'true';
+        document.querySelector('#create-file-name').textContent = file.name;
+        document.querySelector('#create-file-hint').textContent = new Intl.NumberFormat('en', {maximumFractionDigits:1}).format(file.size / 1024 / 1024)
+            + (textOnly() ? ' MB · Only the transcript is saved' :
+                file.windowsToken || file.native ? ' MB · Original moves to your library' :
+                windowsMove ? ' MB · A copy is saved if the original path is unavailable' :
+                ' MB · A copy goes to your library');
+    }
     fileInput.addEventListener('change', () => selectFile(fileInput.files[0]));
+    if (window.speakKingMediaPicker) {
+        fileInput.addEventListener('click', event => {
+            event.preventDefault();
+            if (!busy()) webview.postMessage(textOnly() ? 'speak-king:select-media' : 'speak-king:select-video');
+        });
+        window.speakKingSelectedMedia = selected => {
+            if (selected?.error) showError(selected.error);
+            else selectFile(selected);
+        };
+    }
     if (macVideo) {
         fileInput.addEventListener('click', event => {
+            if (textOnly()) return;
             event.preventDefault();
             if (!busy()) macVideo.postMessage('select');
         });
@@ -466,7 +628,7 @@
     window.addEventListener('dragover', event => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
-        if (!macVideo && dialog.open && !busy()) drop.classList.add('drag-over');
+        if ((!macVideo || textOnly()) && dialog.open && !busy()) drop.classList.add('drag-over');
     });
     window.addEventListener('dragleave', event => { if (!event.relatedTarget) drop.classList.remove('drag-over'); });
     window.addEventListener('drop', event => {
@@ -475,14 +637,14 @@
         drop.classList.remove('drag-over');
         if (document.querySelector('#library-home').hidden || busy()) return;
         open();
-        if (macVideo) showError('Use Select video to move a file into your library.');
+        if (macVideo && !textOnly()) showError('Use Select video to move a file into your library.');
         else selectFile(event.dataTransfer.files[0]);
     });
     window.addEventListener('paste', event => {
         if (!event.clipboardData.files.length || document.querySelector('#library-home').hidden || busy()) return;
         event.preventDefault();
         open();
-        if (macVideo) showError('Use Select video to move a file into your library.');
+        if (macVideo && !textOnly()) showError('Use Select video to move a file into your library.');
         else selectFile(event.clipboardData.files[0]);
     });
 
@@ -492,7 +654,10 @@
         return data;
     }
     async function refreshJob() {
+        if (videoActionPending) return;
+        const version = ++jobRequestVersion;
         const data = await fetch('/api/job', {cache:'no-store'}).then(responseJSON);
+        if (version !== jobRequestVersion) return;
         const previous = job;
         job = data.job;
         session = data.session || null;
@@ -531,7 +696,18 @@
             }
         }
         render();
-        if (job?.lesson && loadedLesson === job.id && autoOpenId === job.id) {
+        if (job?.kind === 'text' && job.status === 'complete' &&
+                (autoOpenId === job.id || previous?.status === 'running' || previous?.status === 'uploading')) {
+            const openResult = dialog.open && mode === 'job';
+            autoOpenId = '';
+            file = null;
+            fileInput.value = '';
+            resetVideoHint();
+            if (openResult) dialog.close();
+            mode = 'create';
+            window.dispatchEvent(new CustomEvent('listening:transcript', {detail:openResult ? job.id : null}));
+        }
+        if (job?.lesson && !job.stopping && !stoppedJob() && loadedLesson === job.id && autoOpenId === job.id) {
             autoOpenId = '';
             dialog.close();
             location.hash = watchURL(job.lesson);
@@ -551,6 +727,8 @@
             const results = await Promise.all(['/api/health', '/api/tts/models', '/api/tts/presets', '/api/tts/reference-voices']
                 .map(path => fetch(path, {cache:'no-store'}).then(responseJSON)));
             models = results[1];
+            document.querySelector('#tts-higgs-option').hidden = !models.some(model => model.id === 'higgs');
+            if (!selectedModel()) setModel('chatterbox');
             setReferenceVoices(results[3]);
             if (!voicePresets && !draft) {
                 voicePreset.value = results[2].default.preset;
@@ -611,10 +789,13 @@
         await poll();
     });
     for (const button of unloadButtons) button.addEventListener('click', () => modelAction('unload'));
-    function uploadVideo(selected, selection) {
+    function uploadMedia(selected, selection) {
         return new Promise((resolve, reject) => {
             const request = new XMLHttpRequest();
-            request.open('POST', '/api/create/video?' + new URLSearchParams({name:selected.name, asr_mode:selection}));
+            const params = new URLSearchParams({name:selected.name, asr_mode:selection});
+            params.set('language', language.value);
+            if (!textOnly() && hevcTags) params.set('hevc_tags', hevcTags);
+            request.open('POST', (textOnly() ? '/api/create/text?' : '/api/create/video?') + params);
             request.setRequestHeader('Content-Type', 'application/octet-stream');
             request.upload.addEventListener('progress', event => {
                 if (event.lengthComputable) {
@@ -629,11 +810,12 @@
                     resolve(data);
                 } catch (error) { reject(error); }
             });
-            request.addEventListener('error', () => reject(new Error('Video upload interrupted. Please try again.')));
+            request.addEventListener('error', () => reject(new Error('Upload interrupted. Please try again.')));
             request.send(selected);
+            void poll();
         });
     }
-    function moveVideo(selected, selection) {
+    function nativeImport(selected, selection) {
         return new Promise((resolve, reject) => {
             const finish = result => {
                 clearTimeout(timeout);
@@ -641,22 +823,48 @@
                 if (result.error) reject(new Error(result.error));
                 else resolve(result);
             };
-            const timeout = setTimeout(() => finish({error:'The app did not respond to the video request.'}), 8000);
+            const timeout = setTimeout(() => finish({error:'The app did not respond to the file request.'}), 8000);
             window.speakKingImportResult = finish;
             try {
                 if (selected.native) macVideo.postMessage('move');
-                else webview.postMessageWithAdditionalObjects('speak-king:import-video:' + selection, [selected]);
+                else {
+                    const action = textOnly() ? 'transcribe' : 'import-video';
+                    const message = 'speak-king:' + action + ':' + selection + ':' + language.value;
+                    // The Windows host keeps the file path and receives the player's codec support separately.
+                    const request = window.speakKingHevcImport
+                        ? message + ':' + (selected.windowsToken || '') + ':' + (textOnly() ? '' : hevcTags)
+                        : selected.windowsToken ? message + ':' + selected.windowsToken : message;
+                    if (selected.windowsToken) webview.postMessage(request);
+                    else {
+                        try {
+                            webview.postMessageWithAdditionalObjects(request, [selected]);
+                        } catch {
+                            finish({pathUnavailable:true});
+                        }
+                    }
+                }
             } catch {
-                finish({error:'Select the original video file again.'});
+                finish({error:'Select the original file again.'});
             }
         });
     }
+    async function submitMedia(selected, selection) {
+        const native = selected.windowsToken || selected.native ||
+            (windowsMove && (!textOnly() || window.speakKingText));
+        if (native) {
+            const result = await nativeImport(selected, selection);
+            if (!result.pathUnavailable) return result;
+        }
+        return uploadMedia(selected, selection);
+    }
     form.addEventListener('change', event => {
-        if (event.target.name === 'asr-mode') render();
+        if (event.target === language) spokenLanguages[form.elements.output.value] = language.value;
+        if (event.target.name === 'output') setOutput(event.target.value);
+        if (event.target.name === 'asr-mode' || event.target === textModel) render();
     });
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (!connected || busy() || !videoSourceReady() || (!file && !urlInput.value.trim())) return;
+        if (submit.disabled || busy()) return;
         if (!file && !urlInput.reportValidity()) return;
         const selection = asrMode();
         sending = true;
@@ -665,15 +873,17 @@
         showError('');
         render();
         try {
-            const data = file ? await (windowsMove || file.native ? moveVideo(file, selection) : uploadVideo(file, selection)) : await fetch('/api/create/url', {
-                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:urlInput.value.trim(), asr_mode:selection}),
+            const data = file ? await submitMedia(file, selection) : await fetch('/api/create/url', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:urlInput.value.trim(), asr_mode:selection, language:language.value, hevc_tags:hevcTags}),
             }).then(responseJSON);
             job = data.job;
             session = data.session || session;
             autoOpenId = job.id;
         } catch (error) {
-            mode = 'create';
-            showError(error.message);
+            if (!videoJob() || (!job.stopping && job.status !== 'stopped')) {
+                mode = 'create';
+                showError(error.message);
+            }
         } finally {
             sending = false;
             uploadPercent = null;
@@ -709,10 +919,11 @@
     });
     try {
         const saved = JSON.parse(localStorage.getItem(draftKey));
-        if (saved && ['chatterbox', 'qwen3'].includes(saved.model) && ['clone', 'design'].includes(saved.voice)) {
+        if (saved && typeof saved === 'object') {
             draft = saved;
-            ttsModel.value = saved.model;
-            ttsVoice.value = saved.voice;
+            const savedModel = [...ttsModel].find(input => input.value === saved.model);
+            if (savedModel) ttsModel.value = savedModel.value;
+            ttsVoice.value = saved.voice === 'design' ? 'design' : 'clone';
             if ([...voicePreset.options].some(option => option.value === saved.preset)) voicePreset.value = saved.preset;
             voiceInstruction.value = typeof saved.instruction === 'string' ? saved.instruction.slice(0, 2000) : '';
             ttsText.value = typeof saved.text === 'string' ? saved.text.slice(0, 10000) : '';

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from tts_library import DEFAULT_REFERENCE, SHADOWING_SCRIPT, TTS_ROOT
+from tts_library import DEFAULT_REFERENCE, MODELS, SHADOWING_SCRIPT, TTS_ROOT
 
 EVENT_PREFIX = '__TTS_SESSION__'
 
@@ -141,7 +141,8 @@ def run_session(key, projects):
         if not current or current['index'] >= len(current['texts']):
             raise RuntimeError('The model produced unexpected audio.')
         source = original_save(current['scratch'], label, samples, sample_rate)
-        entry = commit_audio(source, current['texts'][current['index']], key, projects, current['settings'], current['reference'])
+        entry = commit_audio(source, current['texts'][current['index']], key, projects, current['settings'],
+                             current['reference'])
         current['index'] += 1
         emit('audio', path=str(entry))
         return entry.with_suffix('.wav')
@@ -164,22 +165,27 @@ def run_session(key, projects):
 def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--voice-settings', type=Path)
-    parser.add_argument('--session', choices=['chatterbox', 'qwen3', 'qwen3_design'])
+    parser.add_argument('--worker', choices=MODELS)
+    parser.add_argument('--session', choices=MODELS)
     parser.add_argument('--projects', type=Path)
     parser.add_argument('--parent-pid', type=int)
     args, remaining = parser.parse_known_args()
     if args.session:
         emit('started', pid=os.getpid())
         threading.Thread(target=watch_parent, args=(args.parent_pid,), daemon=True).start()
-    if args.session != 'chatterbox':
-        configure_qwen_cache()
     if args.session:
         try:
+            if args.session in ('qwen3', 'qwen3_design'):
+                configure_qwen_cache()
             return run_session(args.session, args.projects.resolve())
         except Exception as error:
             emit('error', message=str(error))
             raise
+    if args.worker in ('qwen3', 'qwen3_design') or args.worker is None:
+        configure_qwen_cache()
     module = load_shadowing(args.voice_settings)
+    if args.worker:
+        remaining[:0] = ['--worker', args.worker]
     previous = sys.argv
     try:
         sys.argv = [str(SHADOWING_SCRIPT), *remaining]

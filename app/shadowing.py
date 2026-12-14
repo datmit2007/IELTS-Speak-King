@@ -1,5 +1,6 @@
 """Shared TTS console; models run in separate worker processes."""
 import argparse
+from array import array
 from datetime import datetime
 import json
 import os
@@ -7,14 +8,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import wave
 
 from app_paths import MACOS, projects_path, tts_python
-from tts_library import DEFAULT_REFERENCE, TTS_ROOT as ROOT, read_reference_voice
-MODELS = {
-    "chatterbox": ("Chatterbox", "Chatterbox"),
-    "qwen3": ("Qwen3", "QwenTTS"),
-    "qwen3_design": ("Qwen3 VoiceDesign", "QwenTTS"),
-}
+from tts_library import DEFAULT_REFERENCE, MODELS, TTS_ROOT as ROOT, read_reference_voice
 SWITCH_MODEL = 10
 VOICE_DESIGN_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 VOICE_DESIGN_PRESETS = {
@@ -95,8 +92,6 @@ def select_voice_design_settings(current):
 
 
 def save_audio(output_root, label, samples, sample_rate):
-    import soundfile as sf
-
     day = output_root / datetime.now().strftime("%Y-%m-%d")
     day.mkdir(parents=True, exist_ok=True)
     numbers = []
@@ -116,7 +111,13 @@ def save_audio(output_root, label, samples, sample_rate):
             continue
         try:
             with stream:
-                sf.write(stream, samples, sample_rate, format="WAV")
+                if isinstance(samples, array):
+                    with wave.open(stream, 'wb') as output:
+                        output.setparams((1, 2, sample_rate, 0, 'NONE', 'not compressed'))
+                        output.writeframes(samples.tobytes())
+                else:
+                    import soundfile as sf
+                    sf.write(stream, samples, sample_rate, format="WAV")
         except BaseException:
             audio.unlink(missing_ok=True)
             raise
@@ -156,15 +157,22 @@ def qwen_device(torch):
 
 def run_worker(key, output_root):
     label, directory = MODELS[key]
-    base = ROOT / directory
-    os.environ["HF_HOME"] = str(base / "hf-cache")
-    if key in ("qwen3", "qwen3_design"):
-        os.environ["PIP_CACHE_DIR"] = str(base / "pip-cache")
+    memory_errors = ()
+    if key != "higgs":
+        import torch
 
-    import torch
+        memory_errors = (torch.cuda.OutOfMemoryError,)
+        base = ROOT / directory
+        os.environ["HF_HOME"] = str(base / "hf-cache")
+        if key in ("qwen3", "qwen3_design"):
+            os.environ["PIP_CACHE_DIR"] = str(base / "pip-cache")
 
     print(f"\nLoading {label}...", flush=True)
-    if key == "chatterbox":
+    if key == "higgs":
+        from higgs_tts import load_higgs
+
+        generate = load_higgs(reference_conditioning)
+    elif key == "chatterbox":
         from chatterbox.tts import ChatterboxTTS
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -253,7 +261,7 @@ def run_worker(key, output_root):
         print("Generating...", flush=True)
         try:
             samples, sample_rate = generate(text)
-        except torch.cuda.OutOfMemoryError:
+        except memory_errors:
             print("Not enough GPU memory. Returning to model selection.", flush=True)
             return SWITCH_MODEL
         audio = save_audio(output_root, label, samples, sample_rate)
@@ -262,17 +270,19 @@ def run_worker(key, output_root):
 
 def menu(output_root):
     while True:
-        print("\nTTS Shadowing\n1. Chatterbox\n2. Qwen3\n3. Qwen3 VoiceDesign\n0. Exit", flush=True)
+        choices = {str(number): key for number, key in enumerate(MODELS, 1)}
+        options = "\n".join(f"{number}. {MODELS[key][0]}" for number, key in choices.items())
+        print(f"\nTTS Shadowing\n{options}\n0. Exit", flush=True)
         try:
-            choice = input("Choose model [1/2/3/0]: ").strip().lower()
+            choice = input(f"Choose model [{'/'.join(choices)}/0]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
         if choice in ("0", "/exit"):
             return 0
-        key = {"1": "chatterbox", "2": "qwen3", "3": "qwen3_design"}.get(choice)
+        key = choices.get(choice)
         if key is None:
-            print("Please choose 1, 2, 3, or 0.")
+            print("Please choose an available model.")
             continue
         label, directory = MODELS[key]
         python = tts_python(key)
@@ -286,7 +296,7 @@ def menu(output_root):
         process = subprocess.Popen(
             [str(python), "-u", "-B", str(Path(__file__).resolve()),
              "--worker", key, "--output-root", str(output_root)],
-            cwd=str(ROOT), env=environment,
+            cwd=str(Path(__file__).resolve().parent if key == "higgs" else ROOT), env=environment,
         )
         try:
             code = process.wait()

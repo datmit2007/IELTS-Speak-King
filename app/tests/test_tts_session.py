@@ -18,6 +18,19 @@ import tts_session
 import tts_worker
 
 
+@unittest.skipUnless('higgs' in tts_library.MODELS, 'Higgs runs on Windows')
+class HiggsRequestTests(unittest.TestCase):
+    def test_higgs_uses_reference_and_requires_its_transcript(self):
+        reference = {'id': 'chatgpt', 'transcript': 'Hello.'}
+        with patch.object(tts_library, 'read_reference_voice', return_value=reference) as read_voice:
+            result = tts_library.validate_request({'model': 'higgs', 'text': 'Good morning.'})
+            self.assertEqual(result, dict(model='higgs', texts=['Good morning.'], reference_voice='chatgpt'))
+            read_voice.assert_called_once_with('chatgpt')
+            reference['transcript'] = ' '
+            with self.assertRaisesRegex(ValueError, 'words spoken'):
+                tts_library.validate_request({'model': 'higgs', 'text': 'Hello.'})
+
+
 FAKE_WORKER = r'''
 from datetime import datetime, timedelta, timezone
 import json

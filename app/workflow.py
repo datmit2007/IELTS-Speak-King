@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Event, Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
@@ -65,16 +66,80 @@ def progress_line(label, current, total, speed=''):
 TOOL_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if INSTALL_ROOT else 0
 
 
-def run_tool(command, **options):
-    return subprocess.run(command, creationflags=TOOL_FLAGS, **options)
+class WorkflowStopped(KeyboardInterrupt):
+    pass
+
+
+class WorkflowControl:
+    def __init__(self):
+        self.stopped = Event()
+        self.lock = Lock()
+        self.children = set()
+
+    def watch(self, stop_file):
+        while not stop_file.is_file():
+            if self.stopped.wait(0.15):
+                return
+        with self.lock:
+            self.stopped.set()
+            for child in self.children:
+                if child.poll() is not None:
+                    continue
+                try:
+                    if os.name == 'nt':
+                        taskkill = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'taskkill.exe'
+                        subprocess.run([str(taskkill), '/PID', str(child.pid), '/T', '/F'],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=5)
+                    if child.poll() is None:
+                        child.kill()
+                except (OSError, subprocess.SubprocessError):
+                    if child.poll() is None:
+                        child.kill()
+
+    def check(self):
+        if self.stopped.is_set():
+            raise WorkflowStopped()
+
+    @contextmanager
+    def process(self, command, **options):
+        with self.lock:
+            self.check()
+            child = subprocess.Popen(command, creationflags=TOOL_FLAGS, **options)
+            self.children.add(child)
+        try:
+            with child:
+                yield child
+        finally:
+            with self.lock:
+                self.children.discard(child)
+        self.check()
+
+
+control = WorkflowControl()
+
+
+def run_tool(command, *, capture_output=False, check=False, timeout=None, **options):
+    if capture_output:
+        options.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with control.process(command, **options) as child:
+        try:
+            output, errors = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise
+    result = subprocess.CompletedProcess(command, child.returncode, output, errors)
+    if check:
+        result.check_returncode()
+    return result
 
 
 def run_ffmpeg(command, label, duration):
     print(f'{label} ...', flush=True)
     current = 0.0
     speed = ''
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, errors='replace',
-                          creationflags=TOOL_FLAGS) as process:
+    with control.process(command, stdout=subprocess.PIPE, text=True, errors='replace') as process:
         for line in process.stdout:
             key, _, value = line.rstrip().partition('=')
             if key == 'out_time_us' and value.lstrip('-').isdigit():
@@ -97,7 +162,7 @@ def find_ffmpeg():
     return shutil.which('ffmpeg') or next(FFMPEG_BIN.glob('ffmpeg*.exe'), None) or (bundled if bundled.is_file() else None)
 
 
-def convert(source, folder, wave, *, importing):
+def convert(source, folder, wave, *, importing, hevc_tags=()):
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         raise FileNotFoundError('FFmpeg was not found.')
@@ -106,7 +171,8 @@ def convert(source, folder, wave, *, importing):
     duration_match = re.search(r'Duration:\s*(\d+):(\d+):([\d.]+)', probe)
     duration = (int(duration_match[1]) * 3600 + int(duration_match[2]) * 60
                 + float(duration_match[3])) if duration_match else None
-    video_tracks = re.findall(r'^\s+Stream .*? Video:\s*(\w+)', probe, re.M)
+    video_info = re.findall(r'^\s+Stream .*? Video:\s*(\w+)([^\r\n]*)', probe, re.M)
+    video_tracks = [codec for codec, _ in video_info]
     audio_tracks = re.findall(r'^\s+Stream .*? Audio:\s*(\w+)', probe, re.M)
     if not video_tracks or not audio_tracks:
         raise ValueError('The input needs a video track and an audio track.')
@@ -114,8 +180,11 @@ def convert(source, folder, wave, *, importing):
                         and video_tracks[0] in ('vp8', 'vp9', 'av1')
                         and audio_tracks[0] in ('opus', 'vorbis')
                         and 'attached pic' not in probe)
-    mp4_passthrough = (source.suffix.lower() == '.mp4' and video_tracks[0] == 'h264'
-                       and audio_tracks[0] == 'aac' and 'attached pic' not in probe)
+    hevc = (video_tracks[0] == 'hevc' and video_info[0][1].startswith(' (Main)')
+            and any(f'({tag} /' in video_info[0][1] for tag in hevc_tags))
+    mp4_copy = ((video_tracks[0] == 'h264' or hevc)
+                and audio_tracks[0] == 'aac' and 'attached pic' not in probe)
+    mp4_passthrough = source.suffix.lower() == '.mp4' and mp4_copy
     if importing and len(video_tracks) == len(audio_tracks) == 1 and (webm_passthrough or mp4_passthrough):
         extract_audio(source, wave, ffmpeg, duration)
         return folder / f'video{source.suffix.lower()}', True
@@ -128,8 +197,10 @@ def convert(source, folder, wave, *, importing):
         media = folder / 'video.mp4'
         flags = ['-movflags', '+faststart']
         label = '[1/4] Preparing MP4'
-        if video_tracks[0] == 'h264' and audio_tracks[0] == 'aac' and 'attached pic' not in probe:
+        if mp4_copy:
             codecs = ['-c', 'copy']
+            if hevc:
+                label = '[1/4] Copying HEVC streams'
         else:
             codecs = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
                       '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac']
@@ -534,16 +605,22 @@ def render(transcript, library_folder=None, *, media_source=None):
     media = media_source or folder / data['media']
     if not media.is_file():
         raise FileNotFoundError(f'Video file is missing: {media}')
+    if library_folder is None and folder.parent == projects_path(ROOT) / 'asr':
+        library_folder = folder.name
+    chapters = chapter_previews(data.get('chapters'), media)
+    output = folder / 'index.html'
+    write_page(output, player_document(data, library_folder=library_folder, chapters=chapters))
+    return output
+
+
+def player_document(data, *, library_folder=None, chapters=(), offline=False):
     source = './' + data['media']
     words, cues = [], []
     for cue in data['cues']:
         words.extend(dict(text=w['text'], start=w['start_ms'], end=w['end_ms']) for w in cue['words'])
         cues.append(dict(id=cue['id'], endWord=len(words), en=cue['en'], vi=cue['vi']))
     tokens = {'TITLE': escape(data['title']), 'VIDEO': source,
-              'LESSON_DATA': safe_json(dict(words=words, cues=cues,
-                                            chapters=chapter_previews(data.get('chapters'), media)))}
-    if library_folder is None and folder.parent == projects_path(ROOT) / 'asr':
-        library_folder = folder.name
+              'LESSON_DATA': safe_json(dict(words=words, cues=cues, chapters=chapters, offline=offline))}
     tokens.update(LIBRARY_CSS='', HOME_LINK='', RECOMMENDATIONS='')
     if library_folder is not None:
         tokens['PLAYER_CSS'] = '<link rel="stylesheet" href="../../../roboto.css"><link rel="stylesheet" href="../../../player.css">'
@@ -563,9 +640,7 @@ def render(transcript, library_folder=None, *, media_source=None):
         tokens['PLAYER_CSS'] = f'<style>\n{css}</style>'
         tokens['PLAYER_SCRIPT'] = f'<script>\n{js}</script>'
     template = (ROOT / 'app' / 'player.html').read_text(encoding='utf-8')
-    output = folder / 'index.html'
-    write_page(output, re.sub(r'%%([A-Z_]+)%%', lambda m: tokens[m[1]], template))
-    return output
+    return re.sub(r'%%([A-Z_]+)%%', lambda m: tokens[m[1]], template)
 
 
 def display_title(stem, video_id=''):
@@ -603,42 +678,59 @@ def asr_worker(role):
     python = INSTALL_ROOT / 'Runtime/cohere' / PYTHON_EXECUTABLE if INSTALL_ROOT else Path(sys.executable)
     env = dict(os.environ, HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', PYTHONUTF8='1')
     print(f'\nModel: {role} loading', flush=True)
-    worker = subprocess.Popen([str(python), '-B', '-u', str(Path(__file__).with_name('asr_worker.py')),
-                               role, str(os.getpid())],
-                              stdin=subprocess.PIPE, encoding='utf-8', env=env, creationflags=TOOL_FLAGS)
-    try:
-        yield worker
-    finally:
-        if not worker.stdin.closed:
-            worker.stdin.close()
+    with control.process([str(python), '-B', '-u', str(Path(__file__).with_name('asr_worker.py')),
+                          role, str(os.getpid())], stdin=subprocess.PIPE, encoding='utf-8', env=env) as worker:
         try:
-            worker.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            worker.kill()
-            worker.wait()
+            yield worker
+        finally:
+            if not worker.stdin.closed:
+                worker.stdin.close()
+            try:
+                worker.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                worker.wait()
 
 
-def run_recognition(worker, wave, output):
+def run_recognition(worker, wave, output, language, *, text_only=False):
     try:
-        worker.stdin.write(json.dumps([str(wave.resolve()), str(output.resolve())]) + '\n')
+        worker.stdin.write(json.dumps([str(wave.resolve()), str(output.resolve()), language, text_only]) + '\n')
         worker.stdin.flush()
     except BrokenPipeError:
         pass
-    if worker.wait() or not output.is_file():
+    status = worker.wait()
+    control.check()
+    if status or not output.is_file():
         raise RuntimeError('The speech recognition worker stopped before it finished.')
 
 
-def transcribe(wave, worker):
+def transcribe_text(source, output, mode, language):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise ValueError('Install FFmpeg to extract audio.')
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        wave = Path(temp) / 'audio.wav'
+        try:
+            extract_audio(source, wave, ffmpeg, None)
+        except subprocess.CalledProcessError:
+            raise ValueError('Could not read audio. Choose a file with a playable audio track.') from None
+        with asr_worker(mode) as worker:
+            run_recognition(worker, wave, output, language, text_only=True)
+
+
+def transcribe(wave, worker, language):
     output = wave.with_suffix('.json')
-    run_recognition(worker, wave, output)
+    run_recognition(worker, wave, output, language)
     data = json.loads(output.read_text(encoding='utf-8'))
     return [Word(**word) for word in data['words']], data['duration_ms']
 
 
-def matches_lesson(data, identity, mode):
+def matches_lesson(data, identity, mode, language):
     if data.get('schema') != SCHEMA:
         return False
     if data.get('model') != COHERE_MODELS[ASR_MODES[mode]].lower():
+        return False
+    if data.get('language', 'en') != language:
         return False
     saved = data.get('input') or {}
     if saved == identity:
@@ -670,8 +762,9 @@ def reference_transcript(media, duration, wave=None):
             if primary.get('finalized'):
                 print('\nModel: reference skipped', flush=True)
                 return
+            language = primary.get('language', 'en')
             state = json.loads(output.read_text(encoding='utf-8')) if output.is_file() else None
-            if state and state['status'] == 'complete':
+            if state and state['status'] == 'complete' and state.get('language', 'en') == language:
                 print('\nModel: reference complete', flush=True)
                 return
             available = (reference_available(INSTALL_ROOT) if INSTALL_ROOT
@@ -689,7 +782,7 @@ def reference_transcript(media, duration, wave=None):
                         temp = stack.enter_context(tempfile.TemporaryDirectory(prefix='.reference-', dir=media.parent))
                         wave = Path(temp) / 'audio.wav'
                         extract_audio(media, wave, ffmpeg, duration / 1000)
-                    run_recognition(worker, wave, output)
+                    run_recognition(worker, wave, output, language)
             except (OSError, RuntimeError, KeyboardInterrupt) as error:
                 print(f'\nModel: reference error {error}', flush=True)
                 if output.is_file():
@@ -759,7 +852,7 @@ def move_selected_video(source, destination, stamp):
 
 
 def prepare(source, projects, *, open_page, mode='both', identity=None, metadata=None, chapters=(), poster=None, primary=None,
-            source_stamp=None):
+            source_stamp=None, language='en', hevc_tags=()):
     role = ASR_MODES[mode]
     if source_stamp is not None and local_source_stamp(source) != source_stamp:
         raise ValueError('The selected video changed. Select it again.')
@@ -770,7 +863,9 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         if source.parent.parent == projects and existing.is_file():
             data = json.loads(existing.read_text(encoding='utf-8-sig'))
             if source.name in (data['media'], data.get('source_video')):
-                return reopen_lesson(existing, data, open_page, mode)
+                if data.get('language', 'en') == language:
+                    return reopen_lesson(existing, data, open_page, mode)
+                importing = False
         identity = dict(path=str(source), size=source.stat().st_size, mtime=source.stat().st_mtime_ns)
     metadata = metadata or {}
     title = display_title(metadata.get('title') or source.stem, metadata.get('id', ''))
@@ -782,7 +877,7 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         transcript = project / 'transcript.json'
         if transcript.is_file():
             old = json.loads(transcript.read_text(encoding='utf-8-sig'))
-            if source_stamp is None and matches_lesson(old, identity, mode):
+            if source_stamp is None and matches_lesson(old, identity, mode, language):
                 print('Reusing the existing transcript and translations.', flush=True)
                 if primary is not None:
                     primary.stdin.close()
@@ -800,10 +895,10 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         staging.mkdir()
         wave = Path(temp) / 'audio.wav'
         print(f'Input: {source.name}', flush=True)
-        media, use_original = convert(source, staging, wave, importing=importing)
+        media, use_original = convert(source, staging, wave, importing=importing, hevc_tags=hevc_tags)
         print('Video: ready for transcription', flush=True)
         try:
-            words, duration = transcribe(wave, primary)
+            words, duration = transcribe(wave, primary, language)
             if not words:
                 raise ValueError('The selected model did not detect any words in this video.')
         except Exception as error:
@@ -811,7 +906,7 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
             raise
         print(f'\nModel: {role} complete', flush=True)
         data = dict(schema=SCHEMA, title=title, media=media.name, input=identity,
-                    duration_ms=duration, model=COHERE_MODELS[role].lower(), cues=list(make_cues(words)))
+                    duration_ms=duration, model=COHERE_MODELS[role].lower(), language=language, cues=list(make_cues(words)))
         if chapters:
             data['chapters'] = [chapter for chapter in chapters if chapter['start_ms'] < duration]
         if importing and not use_original:
@@ -828,6 +923,9 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         managed = projects == projects_path(ROOT) / 'asr'
         render(transcript, library_folder=project.name if managed else None,
                media_source=source if use_original else None)
+        # Publish and place the original together. A stop during this commit
+        # leaves the finished video available and can still skip the reference.
+        control.check()
         staging.rename(project)
         if importing:
             destination = project / data.get('source_video', media.name)
@@ -845,10 +943,11 @@ def prepare(source, projects, *, open_page, mode='both', identity=None, metadata
         if managed:
             refresh_library()
         if mode == 'both':
+            control.check()
             reference_transcript(project / media.name, duration, wave)
 
 
-def download_lesson(url, projects, *, open_page, mode='both'):
+def download_lesson(url, projects, *, open_page, mode='both', language='en', hevc_tags=()):
     parsed = urlsplit(url)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         raise ValueError('Enter a valid HTTP or HTTPS video URL.')
@@ -866,7 +965,7 @@ def download_lesson(url, projects, *, open_page, mode='both'):
             data = json.loads(transcript.read_text(encoding='utf-8-sig'))
         except (OSError, ValueError):
             continue
-        if (matches_lesson(data, identity, mode)
+        if (matches_lesson(data, identity, mode, language)
                 and data.get('media') in MEDIA_TYPES and (folder / data['media']).is_file()):
             print('Reusing the existing video project and translations.', flush=True)
             metadata = source_metadata(data.get('metadata'))
@@ -906,7 +1005,7 @@ def download_lesson(url, projects, *, open_page, mode='both'):
         metadata = source_metadata(values)
         chapters = source_chapters(values.get('chapters')) if isinstance(values, dict) else []
         return prepare(source, projects, open_page=open_page, identity=identity, metadata=metadata, chapters=chapters,
-                       poster=download / 'poster.jpg', primary=primary, mode=mode)
+                       poster=download / 'poster.jpg', primary=primary, mode=mode, language=language, hevc_tags=hevc_tags)
 
 
 def main():
@@ -916,6 +1015,10 @@ def main():
                         help='Choose the primary model, or run Nano followed by a separate reference pass')
     parser.add_argument('--projects', type=Path, default=projects_path(ROOT) / 'asr')
     parser.add_argument('--no-open', action='store_true')
+    parser.add_argument('--text-output', type=Path, help='Transcribe local audio or video directly to a new TXT file')
+    parser.add_argument('--hevc-tag', action='append', default=[], choices=('hev1', 'hvc1'),
+                        help='Keep compatible HEVC Main video for players that support this MP4 codec tag')
+    parser.add_argument('--language', choices=('auto', 'vi', 'en'))
     parser.add_argument('--finalize', action='store_true', help='Finalize a translated transcript.json and remove its reference transcript')
     parser.add_argument('--reference-only', action='store_true', help='Run the Cohere reference pass for an existing lesson without rebuilding it')
     parser.add_argument('--refresh-library', action='store_true')
@@ -941,6 +1044,14 @@ def main():
     if not raw:
         return
     projects = args.projects.resolve()
+    if args.text_output:
+        output = args.text_output.resolve()
+        if output.suffix.lower() != '.txt' or output.exists():
+            parser.error('Choose a new TXT file for the transcript.')
+        if args.asr_mode == 'both':
+            parser.error('Select nano or full for a text transcript.')
+        transcribe_text(Path(raw).resolve(strict=True), output, args.asr_mode, args.language or 'auto')
+        return
     if args.finalize:
         transcript = Path(raw).resolve(strict=True)
         if not transcript.is_file() or transcript.name.lower() != 'transcript.json':
@@ -960,7 +1071,8 @@ def main():
         reference_transcript(transcript.with_name(data['media']), data['duration_ms'])
         return
     if re.match(r'^https?://', raw, flags=re.I):
-        download_lesson(raw, projects, open_page=not args.no_open, mode=args.asr_mode)
+        download_lesson(raw, projects, open_page=not args.no_open, mode=args.asr_mode, language=args.language or 'en',
+                        hevc_tags=args.hevc_tag)
         return
     path = Path(raw) if stamp is not None else Path(raw).resolve(strict=True)
     if not path.is_file():
@@ -972,12 +1084,18 @@ def main():
         present(page, not args.no_open)
     else:
         prepare(path, projects, open_page=not args.no_open, mode=args.asr_mode,
-                source_stamp=json.loads(stamp) if stamp else None)
+                source_stamp=json.loads(stamp) if stamp else None, language=args.language or 'en',
+                hevc_tags=args.hevc_tag)
 
 
 if __name__ == '__main__':
+    stop_file = os.environ.get('SPEAK_KING_STOP_FILE')
+    if stop_file:
+        Thread(target=control.watch, args=(Path(stop_file),), daemon=True).start()
     try:
         main()
+    except WorkflowStopped:
+        raise SystemExit('Stopped by request.') from None
     except (EOFError, KeyboardInterrupt):
         raise SystemExit('Cancelled.') from None
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:

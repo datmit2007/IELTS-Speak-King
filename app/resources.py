@@ -18,9 +18,9 @@ from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
-    from .app_paths import COHERE_MODELS, MACOS, PYTHON_EXECUTABLE, tool_name
+    from .app_paths import COHERE_MODELS, HIGGS_DIRECTORY, MACOS, PYTHON_EXECUTABLE, WINDOWS, tool_name
 else:
-    from app_paths import COHERE_MODELS, MACOS, PYTHON_EXECUTABLE, tool_name
+    from app_paths import COHERE_MODELS, HIGGS_DIRECTORY, MACOS, PYTHON_EXECUTABLE, WINDOWS, tool_name
 
 
 MODEL_ROOT = Path('Resource Pack/Models')
@@ -53,6 +53,13 @@ COMPONENTS = {
     'qwen3': (QWEN_HUB / 'models--Qwen--Qwen3-TTS-12Hz-1.7B-Base', QWEN_FILES, True),
     'qwen3_design': (QWEN_HUB / 'models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign', QWEN_FILES, True),
 }
+if WINDOWS:
+    COMPONENTS['higgs'] = (MODEL_ROOT / HIGGS_DIRECTORY,
+                           ('q4_k_m.gguf', 'config.json', 'tokenizer.json', 'tokenizer_config.json',
+                            'chat_template.jinja', 'higgs_audio_v2_tokenizer_config.json'), False)
+    COMPONENTS['higgs-runtime'] = (Path('Runtime/higgs'),
+                                   ('audiocpp_engine.dll', 'cublas64_13.dll', 'cublasLt64_13.dll',
+                                    'MSVCP140.dll', 'VCOMP140.DLL', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll'), False)
 PACKS = {
     'default': ('Cohere Transcribe 2.0 Nano', 'Create the first transcript. Includes yt-dlp, FFmpeg and Deno.',
                 ('cohere-nano', 'tools', 'cohere-runtime')),
@@ -64,7 +71,10 @@ PACKS = {
     'qwen3_design': ('Qwen3 · VoiceDesign', 'Create a voice from a description. Requires NVIDIA CUDA.',
                      ('qwen3_design', 'qwen-runtime')),
 }
-CUDA_PACKS = ('qwen3', 'qwen3_design')
+if WINDOWS:
+    PACKS['higgs'] = ('Higgs', 'Create audio from a WAV reference and its transcript. Requires NVIDIA CUDA.',
+                     ('higgs', 'higgs-runtime'))
+CUDA_PACKS = ('qwen3', 'qwen3_design', 'higgs')
 SHARED_COMPONENTS = {
     'default': ('cohere', {'cohere-runtime', 'tools'}),
     'reference': ('cohere-nano', {'cohere-runtime', 'tools'}),
@@ -370,7 +380,7 @@ class ResourceDownloads:
                 raise ValueError('The model revision is invalid.')
             (unpacked / 'refs').mkdir(exist_ok=True)
             (unpacked / 'refs/main').write_text(revision, encoding='ascii')
-        if 'wheels' not in recipe:
+        if 'wheels' not in recipe and 'pip' not in recipe:
             return
         if 'python' in recipe:
             item = recipe['python']
@@ -395,6 +405,10 @@ class ResourceDownloads:
             received += item['bytes']
         self.update(status='installing', speed=0, step='Installing Python packages…')
         install_python(unpacked, wheels, scratch)
+        if 'pip' in recipe:
+            self.update(step='Installing model dependencies…')
+            run_python(unpacked, [*pip_install_options(unpacked / 'Lib'),
+                                  '--index-url', 'https://pypi.org/simple', *recipe['pip']], scratch)
         self.update(step='Checking Python runtime…')
         run_python(unpacked, ['-c', recipe['check']], scratch)
 
@@ -488,14 +502,17 @@ def run_python(runtime, arguments, scratch):
         raise ValueError('Python setup failed. ' + detail)
 
 
-def install_python(runtime, wheels, scratch):
-    library = Path(sys.base_prefix) / ('lib/python3.12' if MACOS else 'Lib')
+def pip_install_options(library):
     pip = next((library / 'ensurepip/_bundled').glob('pip-*.whl'), None)
     if pip is None:
         raise ValueError('The packaged Python installer could not be found.')
     command = ('import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("pip",run_name="__main__")')
-    options = ['-c', command, pip, '--isolated', '--disable-pip-version-check', 'install', '--no-index',
-               '--no-cache-dir', '--no-deps', '--no-compile', '--no-build-isolation']
+    return ['-c', command, pip, '--isolated', '--disable-pip-version-check', 'install', '--no-cache-dir', '--no-compile']
+
+
+def install_python(runtime, wheels, scratch):
+    library = Path(sys.base_prefix) / ('lib/python3.12' if MACOS else 'Lib')
+    options = [*pip_install_options(library), '--no-index', '--no-deps', '--no-build-isolation']
     packages = sorted(wheels.iterdir())
     for is_wheel in (True, False):
         files = [path.as_uri() for path in packages if (path.suffix == '.whl') == is_wheel]
@@ -556,14 +573,17 @@ def install_component(source, target, old):
 
 
 def move_resource(source, target):
-    for attempt in range(6):
+    deadline = monotonic() + 30
+    delay = 0.25
+    while True:
         try:
             source.rename(target)
             return
         except OSError as error:
-            if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 5:
+            if getattr(error, 'winerror', None) not in (5, 32, 33) or monotonic() >= deadline:
                 raise
-            sleep(.25 * (attempt + 1))
+            sleep(delay)
+            delay = min(delay * 2, 1)
 
 
 def clear_stage(stage, target):

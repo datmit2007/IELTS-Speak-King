@@ -38,11 +38,11 @@ def load_model(role):
     return processor, model
 
 
-def recognize(samples, processor, model, timed):
+def recognize(samples, processor, model, timed, language='en'):
     import torch
 
     with torch.inference_mode():
-        inputs = processor.apply_transcription_request(samples, language='en').to(model.device, dtype=model.dtype)
+        inputs = processor.apply_transcription_request(samples, language=language).to(model.device, dtype=model.dtype)
         outputs = model.generate(**inputs, return_alignment_logits=timed)
         if not timed:
             return processor.decode(outputs, skip_special_tokens=True,
@@ -50,7 +50,7 @@ def recognize(samples, processor, model, timed):
         transcripts = processor.decode(outputs.sequences, skip_special_tokens=True)
         alignment = processor.align_word_timestamps(
             transcripts, outputs.alignment_logits, inputs['attention_mask'],
-            language='en', audio_chunk_index=inputs['audio_chunk_index'])
+            language=language, audio_chunk_index=inputs['audio_chunk_index'])
     return alignment[0]['chunks']
 
 
@@ -68,15 +68,34 @@ def timed_words(chunks, start, end):
             previous_end = finish
 
 
-def transcribe(role, wave, output, processor, model):
+def transcribe_text(role, wave, output, processor, model, language):
+    paragraphs = []
+    print(f'\nModel: {role} transcribing', flush=True)
+    for _, end, duration, samples in audio_chunks(wave):
+        if float(abs(samples).max()) > 1e-5:
+            text = recognize(samples, processor, model, False, None if language == 'auto' else language)
+            if text:
+                if paragraphs and not paragraphs[-1].endswith(('.', '!', '?', '…')):
+                    paragraphs[-1] += ' ' + text
+                else:
+                    paragraphs.append(text)
+        progress_line('[3/4] Transcribing', end / 1000, duration / 1000)
+    print(flush=True)
+    if not paragraphs:
+        raise ValueError('No speech was detected in this file.')
+    write_page(output, '\n\n'.join(paragraphs))
+
+
+def transcribe(role, wave, output, processor, model, language):
     primary = role != 'reference'
     model_id = COHERE_MODELS[model_role(role)].lower()
-    state = dict(model=model_id, status='running', segments=[])
+    state = dict(model=model_id, language=language, status='running', segments=[])
     if not primary and output.is_file():
-        state = json.loads(output.read_text(encoding='utf-8'))
-        if state['model'] != model_id:
+        saved = json.loads(output.read_text(encoding='utf-8'))
+        if saved['model'] != model_id:
             raise ValueError('The saved reference uses a different model.')
-        state['status'] = 'running'
+        if saved.get('language', 'en') == language:
+            state['segments'] = saved['segments']
     segments = state['segments']
     words = []
     processed = 0
@@ -89,7 +108,9 @@ def transcribe(role, wave, output, processor, model):
             if (saved['start_ms'], saved['end_ms']) != (start, end):
                 raise ValueError('Saved reference segments do not match the audio.')
         else:
-            result = recognize(samples, processor, model, primary) if float(abs(samples).max()) > 1e-5 else ([] if primary else '')
+            result = ([] if primary else '')
+            if float(abs(samples).max()) > 1e-5:
+                result = recognize(samples, processor, model, primary, None if language == 'auto' else language)
             if primary:
                 words.extend(timed_words(result, start, end))
             else:
@@ -114,8 +135,11 @@ def main(role, parent_pid):
     print(f'\nModel: {role} ready', flush=True)
     line = sys.stdin.readline()
     if line:
-        wave, output = map(Path, json.loads(line))
-        transcribe(role, wave, output, processor, model)
+        wave, output, language, text_only = json.loads(line)
+        if text_only:
+            transcribe_text(role, Path(wave), Path(output), processor, model, language)
+        else:
+            transcribe(role, Path(wave), Path(output), processor, model, language)
 
 
 if __name__ == '__main__':

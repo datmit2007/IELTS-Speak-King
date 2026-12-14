@@ -121,7 +121,7 @@ class TTSSession:
         events = queue.Queue()
         env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONDONTWRITEBYTECODE='1',
                    HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
-        process = subprocess.Popen(self._command(model), cwd=TTS_ROOT, env=env,
+        process = subprocess.Popen(self._command(model), cwd=ROOT if model == 'higgs' else TTS_ROOT, env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    encoding='utf-8', errors='replace', bufsize=1,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

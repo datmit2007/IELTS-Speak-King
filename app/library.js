@@ -73,6 +73,18 @@
             ? 'https://www.youtube.com/channel/' + metadata.channel_id : '';
     }
 
+    function exportLink(folder, title) {
+        const url = new URL('api/projects/export', base);
+        url.searchParams.set('folder', folder);
+        const link = document.createElement('a');
+        link.className = 'library-export';
+        link.href = url.href;
+        link.download = '';
+        link.textContent = 'Export ZIP';
+        link.setAttribute('aria-label', 'Export ZIP for ' + title);
+        return link;
+    }
+
     function renderWatchInfo(item) {
         const metadata = item?.metadata || {};
         const name = metadata.channel || metadata.uploader;
@@ -94,6 +106,9 @@
         subscribe.hidden = !url;
         setOptionalText(document.querySelector('#watch-views'), viewCount(metadata));
         setOptionalText(document.querySelector('#watch-date'), uploadDate(metadata.upload_date || metadata.release_date));
+        if (location.protocol !== 'file:') {
+            document.querySelector('.watch-meta-row')?.append(exportLink(current, item?.title || current));
+        }
     }
 
     function setup() {
@@ -156,7 +171,14 @@
                 remove.title = 'Delete project';
                 remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg>';
                 remove.addEventListener('click', () => openDelete(item));
-                card.append(link, remove);
+                card.append(link);
+                if (!current && location.protocol !== 'file:') {
+                    card.classList.add('library-item--actions');
+                    const actions = document.createElement('div');
+                    actions.className = 'library-item-actions';
+                    actions.append(exportLink(item.folder, item.title), remove);
+                    card.append(actions);
+                } else card.append(remove);
                 list.append(card);
                 cards.set(item.folder, {link, title, bar});
             }

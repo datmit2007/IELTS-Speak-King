@@ -11,7 +11,7 @@ import uuid
 import wave
 
 from app_paths import projects_path, tts_python
-from tts_library import (ROOT, TTS_ROOT, SHADOWING_SCRIPT, MODELS, LOCAL_TIME,
+from tts_library import (ROOT, TTS_ROOT, SHADOWING_SCRIPT, MODELS, LOCAL_TIME, DEFAULT_REFERENCE,
                          write_json, default_voice_design, read_reference_voice, validate_voice_design)
 
 
@@ -46,7 +46,7 @@ def generate(request, projects=None):
     texts = data['texts']
     projects = projects or projects_path(ROOT) / 'tts'
     scratch = request.parent / 'generated'
-    worker = ROOT / 'app' / 'tts_worker.py' if key in ('qwen3', 'qwen3_design') else SHADOWING_SCRIPT
+    worker = SHADOWING_SCRIPT if key == 'chatterbox' else ROOT / 'app' / 'tts_worker.py'
     command = [str(tts_python(key)), '-B', '-u',
                str(worker), '--worker', key, '--output-root', str(scratch)]
     settings = {}
@@ -56,8 +56,8 @@ def generate(request, projects=None):
         voice_path = request.parent / 'voice-design.json'
         write_json(voice_path, settings)
         command[4:4] = ['--voice-settings', str(voice_path)]
-    elif 'reference_voice' in data:
-        reference = read_reference_voice(data['reference_voice'])
+    elif 'reference_voice' in data or key == 'higgs':
+        reference = read_reference_voice(data.get('reference_voice', DEFAULT_REFERENCE))
         command[4:4] = ['--reference-voice', reference['id']]
     env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONDONTWRITEBYTECODE='1',
                HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
@@ -67,7 +67,7 @@ def generate(request, projects=None):
     input_path.write_text('\n'.join(texts) + '\n/exit\n', encoding='utf-8')
     print(f'[TTS] Loading {label}…', flush=True)
     try:
-        with input_path.open('r', encoding='utf-8') as speech, subprocess.Popen(command, cwd=TTS_ROOT, env=env, stdin=speech,
+        with input_path.open('r', encoding='utf-8') as speech, subprocess.Popen(command, cwd=ROOT if key == 'higgs' else TTS_ROOT, env=env, stdin=speech,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
             for line in process.stdout:

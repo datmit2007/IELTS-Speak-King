@@ -157,11 +157,11 @@
         try {
             const groups = await get('/api/audio');
             const cards = groups.map(group => {
-                const card = element('a', 'audio-day-card');
+                const card = element('a', 'library-entry');
                 card.href = '#audio=' + group.date;
-                card.append(element('span', 'audio-symbol', '♫'), element('strong', '', dayLabel(group.date)),
+                card.append(element('span', 'library-symbol', '♫'), element('strong', '', dayLabel(group.date)),
                     element('span', 'library-meta', group.count + (group.count === 1 ? ' sentence' : ' sentences')),
-                    element('span', 'audio-day-models', group.models.join(' · ')), element('p', 'audio-preview', group.preview));
+                    element('span', 'library-model', group.models.join(' · ')), element('p', 'library-preview', group.preview));
                 return card;
             });
             days.replaceChildren(...cards);
