@@ -6,14 +6,13 @@ from pathlib import Path
 import platform
 import plistlib
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from build_windows import include, stage_splash
+from build_windows import include
 
 TITLE = 'IELTS Speak King'
 PYTHON_RELEASE = (
@@ -29,12 +28,20 @@ def run(*arguments, **options):
 
 
 def make_icon(resources, work):
-    png = work / 'source.png'
-    stage_splash(png)
-    image = png.read_bytes()
-    # ICNS ic08 embeds a 256-point PNG.
-    icon = struct.pack('>4sI4sI', b'icns', len(image) + 16, b'ic08', len(image) + 8)
-    (resources / 'SpeakKing.icns').write_bytes(icon + image)
+    # Use the approved 1024 px export of macos/SpeakKing.svg for consistent rendering.
+    source = ROOT / 'macos' / 'SpeakKing.png'
+    iconset = work / 'SpeakKing.iconset'
+    iconset.mkdir()
+    for points in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            suffix = '@2x' if scale == 2 else ''
+            target = iconset / f'icon_{points}x{points}{suffix}.png'
+            pixels = points * scale
+            if pixels == 1024:
+                shutil.copyfile(source, target)
+            else:
+                run('sips', '-z', str(pixels), str(pixels), source, '--out', target)
+    run('iconutil', '-c', 'icns', iconset, '-o', resources / 'SpeakKing.icns')
 
 
 def build(output, version, archive=None, wheel_directory=None, smoke_ui=False):
