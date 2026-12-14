@@ -593,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
             target = catalog_path(ROOT).resolve()
             if storage.resolve().is_relative_to(app_home(ROOT).resolve()) and target.is_relative_to(storage.resolve()) and target.is_file():
                 return self.file(target)
-        if (relative in (Path('index.html'), Path('app/SpeakKing.ico'))
+        if (relative in (Path('index.html'), Path('app/SpeakKing.ico'), Path('app/SpeakKing.png'))
                 or (len(parts) == 2 and parts[0] == 'app' and relative.suffix in ('.js', '.css'))):
             storage = ROOT
             target = (storage / relative).resolve()

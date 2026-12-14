@@ -170,14 +170,20 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard arguments.contains("--smoke-ui") else { return }
-        webView.evaluateJavaScript("Boolean(document.querySelector('#library-home') && window.speakKingDesktop)") {
+        let check = """
+            (() => {
+                const logo = document.querySelector('#library-home .library-heading h1 img');
+                return Boolean(window.speakKingDesktop && logo?.complete && logo.naturalWidth > 0);
+            })()
+            """
+        webView.evaluateJavaScript(check) {
             value, error in
             if value as? Bool == true, error == nil {
-                print("macOS WebKit smoke check passed.")
+                print("macOS WebKit library and logo smoke check passed.")
                 self.stopBackend()
                 NSApp.terminate(nil)
             } else {
-                self.reportStartup(error ?? self.failure("The library page did not load."))
+                self.reportStartup(error ?? self.failure("The library page or its logo did not load."))
             }
         }
     }
