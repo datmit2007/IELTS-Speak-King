@@ -90,6 +90,20 @@ class ResourceTests(unittest.TestCase):
     def pack(self, key):
         return next(pack for pack in self.downloads.snapshot()['packs'] if pack['id'] == key)
 
+    @unittest.skipUnless('speakers' in resources.PACKS, 'Desktop speaker pack')
+    def test_speakers_are_optional_and_independent(self):
+        sources = resources.ResourceDownloads(self.home).sources()
+        self.assertIn('speakers', sources)
+        for key in ('default', 'reference'):
+            self.assertNotIn('speakers', resources.PACKS[key][2])
+        self.put_files('cohere-nano')
+        self.assertFalse(self.pack('speakers')['available'])
+        self.put_files('speakers')
+        self.assertTrue(self.pack('speakers')['available'])
+        self.downloads.remove('speakers')
+        self.assertFalse(self.pack('speakers')['available'])
+        self.assertTrue(resources.installed_component(self.home, 'cohere-nano'))
+
     @unittest.skipUnless('higgs' in resources.PACKS, 'Higgs runs on Windows')
     def test_higgs_requires_app_pack_and_uses_standard_download(self):
         self.put_files('higgs-runtime')

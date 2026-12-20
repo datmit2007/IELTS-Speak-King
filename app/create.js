@@ -216,12 +216,23 @@
     function renderResources(preparingModel) {
         if (!resources) return;
         const selection = asrMode();
+        const speakers = pack('speakers');
+        const breaks = document.querySelector('#speaker-breaks');
+        breaks.hidden = !textOnly() || !videoSourceReady() || !speakers;
+        if (!breaks.hidden) {
+            const loading = resources.download?.id === 'speakers' &&
+                ['downloading', 'installing'].includes(resources.download.status);
+            breaks.textContent = loading ? 'Speaker breaks · Installing…' : speakers.available
+                ? 'New paragraph per speaker · On' : 'Add speaker breaks · Optional';
+            breaks.title = 'Manage automatic paragraph breaks in Resource Pack';
+        }
         if (!videoSourceReady()) {
             const fullMissing = selection === 'full' || (selection === 'both' &&
                 resources.asr_modes.nano[file ? 'video' : 'url']);
             const key = fullMissing ? 'reference' : 'default';
             showResource('video', pack(key)?.name || 'Resources required',
-                'Required for this selection. Missing: ' + (asrAvailability()?.missing.join(', ') || 'video tools') + '.',
+                textOnly() ? 'Install this model to transcribe files, or select an installed model.' :
+                    'Required for this selection. Missing: ' + (asrAvailability()?.missing.join(', ') || 'video tools') + '.',
                 key, fullMissing ? 'Get Cohere 2.0' : 'Get Nano');
         } else {
             showResource('video', '', '', '', '');
@@ -318,9 +329,11 @@
             document.querySelector('#create-progress-title').textContent = failed ? 'Processing stopped' :
                 done ? 'Your transcript is ready' : status === 'uploading' ? 'Reading your file' :
                 job.models?.[job.asr_mode]?.status === 'transcribing' ? 'Transcribing' :
+                job.message === 'Detecting speaker changes' ? job.message :
                 job.models?.[job.asr_mode] ? 'Loading model' : job.stage === 'audio' ? 'Extracting audio' : 'Preparing transcription';
             document.querySelector('#create-source').textContent = job?.name || file?.name;
-            document.querySelector('#create-status').textContent = failed ? job.message : done ? 'Saved in Transcripts.' :
+            document.querySelector('#create-status').textContent = failed ? job.message : done ?
+                (job.speaker_warning ? 'Saved without speaker breaks. Check Resource Pack.' : 'Saved in Transcripts.') :
                 percent == null ? 'Processing on this computer.' : Math.round(percent) + '%';
             document.querySelector('#create-log').textContent = job?.message || '';
             videoActivity.hidden = true;
@@ -544,6 +557,13 @@
     function setOutput(value) {
         form.elements.output.value = value;
         const plain = textOnly();
+        if (plain && resources && !videoSourceReady()) {
+            const installed = ['nano', 'full'].find(key => resources.asr_modes[key]?.video);
+            if (installed) {
+                textModel.value = installed;
+                textModel.optionPicker.refresh();
+            }
+        }
         document.querySelector('#text-options').hidden = !plain;
         language.value = spokenLanguages[value];
         language.optionPicker.refresh();

@@ -48,7 +48,9 @@
             removeButton.disabled = true;
             removalError.hidden = true;
             removal.querySelector('.delete-video-title').textContent = pack.name;
-            removal.querySelector('.delete-video-meta').textContent = 'Installed files will be deleted. Saved videos and audio stay in your library.';
+            removal.querySelector('.delete-video-meta').textContent = pack.id === 'speakers'
+                ? 'New transcripts will use regular paragraphs. Saved transcripts and Cohere models stay on this computer.'
+                : 'Installed files will be deleted. Saved videos, transcripts and audio stay in your library.';
             removal.showModal();
         });
         (pack.cuda ? cuda : list).append(row);

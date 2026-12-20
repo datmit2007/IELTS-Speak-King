@@ -274,6 +274,11 @@
 #create-form { grid-template-rows: auto auto auto 1fr auto; }
 #create-form > :not(.create-drop) { grid-column: 2; min-width: 0; }
 #create-submit { align-self: end; }
+#speaker-breaks {
+    justify-self: start; padding: 0; border: 0; background: transparent;
+    color: #bbb; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+#speaker-breaks:hover { color: #fff; text-decoration: underline; }
 #create-submit, .tts-form-actions button { min-height: 50px; font-size: 15px !important; }
 #video-resource, #tts-resource { margin: 0; align-self: start; }
 .asr-field, .tts-model-field { display: grid; gap: 9px; align-content: start; min-width: 0; }

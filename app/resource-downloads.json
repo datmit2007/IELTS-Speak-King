@@ -1,4 +1,41 @@
 {
+  "speakers": {
+    "files": [
+      {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+        "name": "segmentation.tar.bz2",
+        "bytes": 6958444,
+        "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+        "format": "tar",
+        "extract": [
+          "model.onnx",
+          "LICENSE"
+        ]
+      },
+      {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx",
+        "name": "titanet.onnx",
+        "bytes": 40257283,
+        "sha256": "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/3a/a0/496e2d83b04c884fe992bcccce93fc586b11769de85df724111fac96cfec/sherpa_onnx-2.0.4-cp312-cp312-win_amd64.whl",
+        "name": "sherpa.whl",
+        "bytes": 2838263,
+        "sha256": "ede4c032ce527c953138c226e91228ed987c790987b7ac8c11b37da37ef66779",
+        "extract": true,
+        "format": "speaker-wheel"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/17/1c/c257f40d17c228c627961f7d65fbb2aa4397c7393cb6779b99eeb32f9947/sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl",
+        "name": "core.whl",
+        "bytes": 18346926,
+        "sha256": "c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574",
+        "extract": true,
+        "format": "speaker-wheel"
+      }
+    ]
+  },
   "cohere-runtime": {
     "wheels": [
       {

@@ -197,7 +197,9 @@ class Jobs:
             return
         changes = {'message': line[-1000:]}
         mode = self.snapshot().get('asr_mode', 'both')
-        if line.startswith('App: '):
+        if line.startswith('Speaker detection unavailable:'):
+            changes.update(speaker_warning=True, message='Continuing without speaker breaks.')
+        elif line.startswith('App: '):
             page = Path(line[5:]).resolve()
             if page.name == 'index.html' and page.parent.parent == projects_path(ROOT) / 'asr' and page.is_file():
                 changes.update(lesson=page.parent.name, stage='reference' if mode == 'both' else 'rendering',

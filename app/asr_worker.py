@@ -38,7 +38,7 @@ def load_model(role):
     return processor, model
 
 
-def recognize(samples, processor, model, timed, language='en'):
+def recognize(samples, processor, model, timed, language='en', *, keep_text=False):
     import torch
 
     with torch.inference_mode():
@@ -51,7 +51,7 @@ def recognize(samples, processor, model, timed, language='en'):
         alignment = processor.align_word_timestamps(
             transcripts, outputs.alignment_logits, inputs['attention_mask'],
             language=language, audio_chunk_index=inputs['audio_chunk_index'])
-    return alignment[0]['chunks']
+    return alignment[0] if keep_text else alignment[0]['chunks']
 
 
 def timed_words(chunks, start, end):
@@ -69,21 +69,32 @@ def timed_words(chunks, start, end):
 
 
 def transcribe_text(role, wave, output, processor, model, language):
-    paragraphs = []
+    from speakers import Paragraphs, speaker_turns
+
+    root = ASR_MODELS_ROOT / 'Pyannote'
+    turns = []
+    if (root / 'model.onnx').is_file() and (root / 'titanet.onnx').is_file():
+        try:
+            print('Detecting speaker changes', flush=True)
+            turns = speaker_turns(wave, root)
+        except Exception as error:
+            print(f'Speaker detection unavailable: {error}. Using ordinary paragraphs.', flush=True)
+    paragraphs = Paragraphs(turns)
+    timed = len({speaker for _, _, speaker in turns}) > 1
     print(f'\nModel: {role} transcribing', flush=True)
-    for _, end, duration, samples in audio_chunks(wave):
+    for start, end, duration, samples in audio_chunks(wave):
         if float(abs(samples).max()) > 1e-5:
-            text = recognize(samples, processor, model, False, None if language == 'auto' else language)
-            if text:
-                if paragraphs and not paragraphs[-1].endswith(('.', '!', '?', '…')):
-                    paragraphs[-1] += ' ' + text
-                else:
-                    paragraphs.append(text)
+            result = recognize(samples, processor, model, timed, None if language == 'auto' else language,
+                               keep_text=timed)
+            if timed:
+                paragraphs.add(result['text'], timed_words(result['chunks'], start, end))
+            else:
+                paragraphs.add(result, [])
         progress_line('[3/4] Transcribing', end / 1000, duration / 1000)
     print(flush=True)
-    if not paragraphs:
+    if not paragraphs.blocks:
         raise ValueError('No speech was detected in this file.')
-    write_page(output, '\n\n'.join(paragraphs))
+    write_page(output, '\n\n'.join(paragraphs.blocks))
 
 
 def transcribe(role, wave, output, processor, model, language):

@@ -78,6 +78,16 @@ PACKS = {
     'qwen3_design': ('Qwen3 · VoiceDesign', 'Create a voice from a description. Requires NVIDIA CUDA.',
                      ('qwen3_design', 'qwen-runtime')),
 }
+if WINDOWS or MACOS:
+    speaker_libs = (
+        ('_sherpa_onnx.cpython-312-darwin.so', 'libonnxruntime.dylib', 'libsherpa-onnx-c-api.dylib')
+        if MACOS else ('_sherpa_onnx.cp312-win_amd64.pyd', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll'))
+    COMPONENTS['speakers'] = (MODEL_ROOT / 'Pyannote', (
+        'model.onnx', 'titanet.onnx', 'lib/sherpa_onnx/__init__.py',
+        *(f'lib/sherpa_onnx/lib/{name}' for name in speaker_libs)), False)
+    PACKS['speakers'] = ('Speaker breaks · Pyannote',
+                         'Optional for Text only. Starts a new paragraph when the speaker changes. Requires either Cohere model.',
+                         ('speakers',))
 if WINDOWS:
     PACKS['higgs'] = ('Higgs', 'Create audio from a WAV reference and its transcript. Requires NVIDIA CUDA.',
                      ('higgs', 'higgs-runtime'))
@@ -439,8 +449,11 @@ class ResourceDownloads:
             self.fetch(destination, item, received, cache=cache)
             received += item['bytes']
             if item.get('extract'):
-                self.update(status='installing', speed=0, step='Unpacking video tools…')
-                if item.get('format') == 'tar':
+                self.update(status='installing', speed=0, step='Unpacking files…')
+                if item.get('format') == 'speaker-wheel':
+                    (unpacked / 'lib').mkdir(exist_ok=True)
+                    unpack(destination, unpacked / 'lib')
+                elif item.get('format') == 'tar':
                     unpack_tools_tar(destination, unpacked, item['extract'])
                 else:
                     unpack(destination, unpacked, select=item['extract'])
@@ -635,7 +648,7 @@ def unpack(archive, destination, select=None, prefix=''):
 
 
 def unpack_tools_tar(archive, destination, select):
-    with open_tar(archive, 'r:gz') as package:
+    with open_tar(archive, 'r:*') as package:
         for member in package:
             name = member.name.rsplit('/', 1)[-1]
             if member.isfile() and name in select:

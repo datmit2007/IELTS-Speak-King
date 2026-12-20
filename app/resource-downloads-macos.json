@@ -1,4 +1,41 @@
 {
+  "speakers": {
+    "files": [
+      {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+        "name": "segmentation.tar.bz2",
+        "bytes": 6958444,
+        "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+        "format": "tar",
+        "extract": [
+          "model.onnx",
+          "LICENSE"
+        ]
+      },
+      {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx",
+        "name": "titanet.onnx",
+        "bytes": 40257283,
+        "sha256": "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/8b/15/cc0ea242b00b5f7bb1106e513a561f7ebf4c5c7970b8fe6ff7cd6aa9aa62/sherpa_onnx-2.0.4-cp312-cp312-macosx_11_0_arm64.whl",
+        "name": "sherpa.whl",
+        "bytes": 2855914,
+        "sha256": "78749e5e696ab34ba624890faa74c675f5d665aab4c74cc9f0edd0d17d8185f4",
+        "extract": true,
+        "format": "speaker-wheel"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/23/9b/28d6b76762ced68a3f90328b14117edece2e833f276526b4ef24a1d1197e/sherpa_onnx_core-2.0.4-py3-none-macosx_11_0_arm64.whl",
+        "name": "core.whl",
+        "bytes": 10553817,
+        "sha256": "e5ee190b0ec1ffb00b8bacb1b4b3aed1ad6ae4d4d16b9a4f245244cfe9c18e4a",
+        "extract": true,
+        "format": "speaker-wheel"
+      }
+    ]
+  },
   "tools": {
     "files": [
       {"url": "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64", "name": "ffmpeg", "bytes": 45568216, "sha256": "a90e3db6a3fd35f6074b013f948b1aa45b31c6375489d39e572bea3f18336584", "executable": true},
