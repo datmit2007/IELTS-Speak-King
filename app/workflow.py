@@ -1073,8 +1073,8 @@ def main():
     parser.add_argument('--projects', type=Path, default=projects_path(ROOT) / 'asr')
     parser.add_argument('--no-open', action='store_true')
     parser.add_argument('--text-output', type=Path, help='Transcribe local audio or video directly to a new TXT file')
-    parser.add_argument('--speaker-count', type=int, choices=range(1, 17),
-                        help='Known number of speakers for Text only (requires the speaker pack)')
+    parser.add_argument('--speaker-count', type=int, choices=range(17),
+                        help='Known number of speakers for Text only, or 0 to turn off speaker detection')
     parser.add_argument('--webm-codec', action='append', default=[],
                         choices=WEBM_CODECS, help='WebM video/audio pair supported by the player')
     parser.add_argument('--hevc-tag', action='append', default=[], choices=('hev1', 'hvc1'),

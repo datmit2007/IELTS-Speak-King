@@ -73,7 +73,7 @@ def transcribe_text(role, wave, output, processor, model, language, speaker_coun
 
     root = ASR_MODELS_ROOT / 'Pyannote'
     turns = []
-    if (root / 'model.onnx').is_file() and (root / 'titanet.onnx').is_file():
+    if speaker_count != 0 and (root / 'model.onnx').is_file() and (root / 'titanet.onnx').is_file():
         try:
             print('Detecting speaker changes', flush=True)
             turns = speaker_turns(wave, root, speaker_count)

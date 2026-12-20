@@ -1007,10 +1007,10 @@ class Handler(BaseHTTPRequestHandler):
         video_mode(mode, 'video')
         if speaker_count in (None, ''):
             speaker_count = None
-        elif type(speaker_count) in (str, int) and str(speaker_count) in {str(n) for n in range(1, 17)}:
+        elif type(speaker_count) in (str, int) and str(speaker_count) in {str(n) for n in range(17)}:
             speaker_count = int(speaker_count)
         else:
-            raise ValueError('Choose a speaker count from 1 to 16, or Auto.')
+            raise ValueError('Choose a speaker count from 1 to 16, Auto, or Off.')
         return self.server.jobs.reserve(name, uploading=uploading, kind='text', asr_mode=mode, language=language,
                                         speaker_count=speaker_count)
 

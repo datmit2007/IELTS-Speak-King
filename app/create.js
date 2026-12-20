@@ -226,7 +226,8 @@
             const loading = resources.download?.id === 'speakers' &&
                 ['downloading', 'installing'].includes(resources.download.status);
             breaks.textContent = loading ? 'Speaker breaks · Installing…' : speakers.available
-                ? 'Speaker labels and breaks · On' : 'Add speaker labels and breaks · Optional';
+                ? (speakerCount.value === '0' ? 'Speaker labels and breaks · Off' : 'Speaker labels and breaks · On')
+                : 'Add speaker labels and breaks · Optional';
             breaks.title = 'Manage speaker labels and breaks in Resource Pack';
         }
         if (!videoSourceReady()) {
@@ -900,7 +901,7 @@
     form.addEventListener('change', event => {
         if (event.target === language) spokenLanguages[form.elements.output.value] = language.value;
         if (event.target.name === 'output') setOutput(event.target.value);
-        if (event.target.name === 'asr-mode' || event.target === textModel) render();
+        if (event.target.name === 'asr-mode' || event.target === textModel || event.target === speakerCount) render();
     });
     form.addEventListener('submit', async event => {
         event.preventDefault();

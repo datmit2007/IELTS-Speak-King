@@ -281,6 +281,7 @@ class LocalAppTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(self.jobs.snapshot()['status'], 'complete')
         self.assertEqual(json.loads(self.request('/api/transcripts')[2])[0]['name'], source.name)
+
         detail = '/api/transcripts/' + item_id
         self.assertEqual(json.loads(self.request(detail)[2])['text'], 'Chào buổi sáng.')
         delete = '/api/transcripts/delete'
@@ -292,6 +293,14 @@ class LocalAppTests(unittest.TestCase):
         self.assertIsNone(app.Jobs(self.jobs.directory).snapshot())
         self.assertEqual(source.read_bytes(), b'original')
         self.assertTrue((self.lesson / 'video.webm').exists())
+
+    def test_text_upload_accepts_speaker_detection_off(self):
+        with patch.object(self.jobs, 'start'):
+            route = '/api/create/text?name=recording.wav&asr_mode=nano&language=auto'
+            self.assertEqual(self.request(route + '&speaker_count=-1', b'audio')[0], 400)
+            status, _, response = self.request(route + '&speaker_count=0', b'audio')
+            self.assertEqual(status, 202)
+            self.assertEqual(json.loads(response)['job']['speaker_count'], 0)
 
     def test_text_upload_checks_options_and_cleans_up_on_failure(self):
         with patch.object(self.jobs, 'start') as start:
