@@ -14,6 +14,7 @@ if (location.protocol === 'file:') {
 <main class="library" id="library-home">
     <header class="library-heading">
         <h1><img src="app/SpeakKing.png" alt="IELTS Speak King" width="168" height="168"></h1>
+        <button id="storage-open" class="create-secondary" type="button" aria-haspopup="dialog" aria-controls="storage-dialog">Storage</button>
         <div class="create-actions" id="create-actions">
             <button id="create-job" class="job-badge" type="button" hidden>Processing…</button>
             <button id="create-open" class="create-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Create</button>
@@ -249,6 +250,25 @@ if (location.protocol === 'file:') {
 <template id="resource-row">
     <section class="resource-row"><div class="resource-row-copy"><h3></h3><p class="resource-description"></p><p class="resource-step" hidden></p><p class="resource-state" role="status"></p></div><div class="resource-row-actions"><button class="model-text-button resource-remove" type="button" hidden>Remove</button><button class="create-secondary resource-download" type="button">Download</button></div><progress max="100" hidden></progress></section>
 </template>
+<dialog id="storage-dialog" aria-labelledby="storage-title">
+    <header class="create-heading">
+        <h2 id="storage-title">Storage</h2>
+        <button id="storage-close" class="create-close" type="button" aria-label="Close">×</button>
+    </header>
+    <div class="create-body">
+        <p id="storage-status" class="resource-panel-note" role="status"></p>
+        <div id="storage-items" class="resource-list"></div>
+        <section id="storage-unfinished" class="resource-group" aria-labelledby="storage-unfinished-title" hidden>
+            <h3 id="storage-unfinished-title">Unfinished projects</h3>
+            <div id="storage-projects" class="resource-list"></div>
+        </section>
+        <div class="storage-actions">
+            <button id="storage-refresh" class="create-secondary" type="button">Refresh</button>
+            <button id="storage-clean" class="create-primary" type="button" disabled>Clean up</button>
+            <button id="storage-delete" class="create-primary" type="button" hidden>Delete permanently</button>
+        </div>
+    </div>
+</dialog>
 <script src="app/catalog.js"></script>
 <script src="app/library.js" data-root="./"></script>
 <script src="app/audio.js"></script>
@@ -256,5 +276,6 @@ if (location.protocol === 'file:') {
 <script src="app/options.js"></script>
 <script src="app/create.js"></script>
 <script src="app/resources.js"></script>
+<script src="app/storage.js"></script>
 </body>
 </html>

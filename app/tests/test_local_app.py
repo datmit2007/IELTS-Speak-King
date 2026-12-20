@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app_paths
 import server as app
+import storage
 import tts_library
 import tts_workflow
 import tts_worker
@@ -61,6 +63,62 @@ class LocalAppTests(unittest.TestCase):
         expected = {self.lesson.name: dict(time=69.5, finished=False, updated=20)}
         self.assertEqual(json.loads(self.request(route)[2]), expected)
         self.assertEqual(app.Jobs(self.jobs.directory).watch_progress(), expected)
+
+    def test_storage_previews_and_removes_only_selected_leftovers(self):
+        state = self.jobs.directory
+        log = state / ('a' * 32 + '.log')
+        log.write_bytes(b'error')
+        temp = state / ('b' * 32)
+        temp.mkdir()
+        media = temp / 'video.mp4'
+        media.write_bytes(b'123456')
+        for path in (media, temp):
+            os.utime(path, (1, 1))
+        unfinished = self.lesson.parent / 'Recording.incomplete'
+        unfinished.mkdir()
+        (unfinished / 'transcript.json').write_bytes(b'{}')
+        staging = self.lesson.parent / '.preparing-old'
+        staging.mkdir()
+        os.utime(staging, (1, 1))
+        groups = json.loads(self.request('/api/storage')[2])['groups']
+        self.assertEqual([(g['kind'], g['bytes']) for g in groups],
+                         [('logs', 5), ('temporary', 6), ('unfinished', 0), ('unfinished', 2)])
+        selection = dict(ids=[group['id'] for group in groups[:2]], confirmed=True)
+        log.write_bytes(b'new log')
+        status, _, _ = self.request('/api/storage/cleanup', json.dumps(selection).encode())
+        self.assertEqual(status, 409)
+        self.assertTrue(temp.exists())
+        groups = json.loads(self.request('/api/storage')[2])['groups']
+        selection['ids'] = [group['id'] for group in groups[:2]]
+        status, _, body = self.request('/api/storage/cleanup', json.dumps(selection).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), dict(bytes=13, failed=0))
+        self.assertFalse(log.exists())
+        self.assertFalse(temp.exists())
+        self.assertTrue(unfinished.exists())
+        self.assertTrue(staging.exists())
+        self.assertTrue(self.lesson.exists())
+        groups = json.loads(self.request('/api/storage')[2])['groups']
+        selected = next(group for group in groups if group['label'] == 'Recording')
+        status, _, body = self.request('/api/storage/cleanup',
+                                       json.dumps(dict(ids=[selected['id']], confirmed=True)).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), dict(bytes=2, failed=0))
+        self.assertFalse(unfinished.exists())
+        self.assertTrue(staging.exists())
+
+    def test_job_log_preserves_start_and_latest_output_under_limit(self):
+        stream = io.BytesIO()
+        log = storage.JobLog(stream, limit=512)
+        log.write('START\n')
+        for _ in range(100):
+            log.write('Lỗi xảy ra khi đọc video\n')
+            self.assertLessEqual(len(stream.getvalue()), 512)
+        log.write('FINAL ERROR\n')
+        saved = stream.getvalue().decode('utf-8')
+        self.assertTrue(saved.startswith('START\n'))
+        self.assertTrue(saved.endswith('FINAL ERROR\n'))
+        self.assertIn('Older log output omitted', saved)
 
     def test_video_export_streams_a_self_contained_zip_with_bilingual_subtitles(self):
         data = dict(schema='english-listening/1', title='A lesson', media='video.webm', duration_ms=2000,

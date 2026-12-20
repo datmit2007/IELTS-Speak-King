@@ -21,6 +21,8 @@ Higgs dùng bản Higgs TTS 3 4B Q4_K_M với NVIDIA CUDA trên Windows và Appl
 
 ## Dữ liệu trên máy
 
+Mở **Storage** để xem dung lượng log và tệp còn sót. **Clean up** yêu cầu xác nhận trước khi xóa. Các dự án dở dang chỉ được dọn khi bạn chọn từng mục. Log tác vụ mới tối đa 1 MiB mỗi file.
+
 | Thư mục | Nội dung |
 | --- | --- |
 | Projects/asr/ | Video, bản chép chính, bản dịch và bản đối chiếu nếu có |

@@ -224,7 +224,7 @@
 .job-badge[data-active="true"]::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: #ff3358; }
 .job-badge[data-loaded="true"][data-active="false"] { background: #ffffff06; }
 .job-badge[data-loaded="true"][data-active="false"]::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: #ddd; }
-:is(#create-dialog, #resource-dialog, #transcripts) {
+:is(#create-dialog, #resource-dialog, #storage-dialog, #transcripts) {
     --create-surface: #181818;
     --create-edge: #303030;
     --create-panel: #222;
@@ -239,7 +239,7 @@
     color: #f1f1f1;
     box-shadow: 0 24px 100px #000b;
 }
-:is(#create-dialog, #resource-dialog, #transcripts)::backdrop { background: #0009; }
+:is(#create-dialog, #resource-dialog, #storage-dialog, #transcripts)::backdrop { background: #0009; }
 :is(#create-dialog, #resource-dialog)[open] { animation: create-enter 160ms ease both; }
 #create-dialog:has(.create-tabs:not([hidden])), #create-dialog:has(#tts-loading:not([hidden])) {
     /* Keep the square input and both actions in view at the default window height. */
@@ -247,7 +247,7 @@
     margin-block: 24px auto;
 }
 :is(#create-dialog, #resource-dialog) { overflow: auto; }
-:root:has(:is(#create-dialog, #resource-dialog, #resource-delete, #transcripts)[open]),
+:root:has(:is(#create-dialog, #resource-dialog, #resource-delete, #storage-dialog, #transcripts)[open]),
 :root:has(:is(#resource-dialog, #resource-delete)[open]) #create-dialog,
 #create-dialog:has(.option-menu:not([hidden])),
 :root:has(#resource-delete[open]) #resource-dialog { overflow: hidden; }
@@ -256,6 +256,14 @@
 }
 :is(#create-dialog, #resource-dialog, #resource-delete, .option-menu)::backdrop { pointer-events: auto; }
 #resource-dialog { width: min(620px, calc(100% - 32px)); }
+#storage-open { margin-inline-start: auto; }
+#storage-dialog { width: min(480px, calc(100% - 32px)); overscroll-behavior: contain; }
+#storage-close { font-size: 24px; }
+#storage-dialog .resource-row { cursor: pointer; overflow-wrap: anywhere; }
+.storage-choice { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.storage-choice input { flex: none; width: 16px; height: 16px; accent-color: #eee; }
+.storage-size { font-size: 13px; color: #bbb; white-space: nowrap; }
+.storage-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .create-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 28px; border-bottom: 1px solid var(--create-edge); background: var(--create-surface); }
 .create-heading h2 { margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.03em; }
 .create-heading-actions { display: flex; align-items: center; gap: 6px; flex: none; }

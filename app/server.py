@@ -22,6 +22,7 @@ import webbrowser
 
 from app_paths import ASR_MODES, WEBM_CODECS, INSTALL_ROOT, MACOS, SOURCE_ROOT, app_home, catalog_path, projects_path, state_path
 from resources import ResourceDownloads, base_status, reference_available
+import storage
 import tts_library
 from tts_session import TTSSession
 
@@ -259,10 +260,10 @@ class Jobs:
         text_output = self.directory / (job['id'] + '.txt') if job['kind'] == 'text' else None
         try:
             if job.get('kind') in ('tts', 'tts_model', 'tts_unload'):
-                with log.open('w', encoding='utf-8') as output:
+                with log.open('w+b') as stream:
+                    output = storage.JobLog(stream)
                     def relay(line):
                         output.write(line.rstrip() + '\n')
-                        output.flush()
                         self.consume(line)
                     if job['kind'] == 'tts':
                         self.session.generate(Path(source), on_line=relay)
@@ -304,13 +305,13 @@ class Jobs:
                     command.extend(('--webm-codec', codec))
                 for tag in job.get('hevc_tags', ()):
                     command.extend(('--hevc-tag', tag))
-            with log.open('w', encoding='utf-8') as output:
+            with log.open('w+b') as stream:
+                output = storage.JobLog(stream)
                 with subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
                     for line in process.stdout:
                         output.write(line)
-                        output.flush()
                         self.consume(line)
                     result = process.wait()
             with self.lock:
@@ -505,6 +506,25 @@ class LocalServer(ThreadingHTTPServer):
         return {**self.resources.snapshot(), 'models': tts_library.model_options(),
                 'asr_modes': {mode: base_status(INSTALL_ROOT, mode) for mode in ASR_MODES}}
 
+    def cleanup(self, selection=None):
+        with self.jobs.lock:
+            job = self.jobs.job or {}
+            if job.get('status') in ('uploading', 'running'):
+                raise BusyError('Wait for the current task to finish before cleaning up storage.')
+            groups = storage.inventory(self.jobs.directory, projects_path(ROOT) / 'asr',
+                                       current_id=job.get('id'), saved_folders={item['folder'] for item in catalog()})
+            preview = {group.preview()['id']: group for group in groups}
+            if selection is None:
+                return dict(groups=[group.preview() for group in groups])
+            if (not isinstance(selection, dict) or selection.get('confirmed') is not True
+                    or not isinstance(selection.get('ids'), list) or not selection['ids']
+                    or any(not isinstance(key, str) for key in selection['ids'])):
+                raise ValueError('Select items and confirm permanent deletion.')
+            keys = dict.fromkeys(selection['ids'])
+            if any(key not in preview for key in keys):
+                raise BusyError('Storage contents changed. Refresh the preview before deleting.')
+            return storage.remove([preview[key] for key in keys])
+
 
 def supported_webm(value):
     pairs = value.split(',') if isinstance(value, str) else ()
@@ -573,6 +593,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {'app': APP_ID, 'root': str(app_home(ROOT))})
         if path == '/api/job':
             return self.json(200, {'job': self.server.jobs.snapshot(), 'session': self.server.jobs.session.snapshot()})
+        if path == '/api/storage':
+            try:
+                return self.json(200, self.server.cleanup())
+            except BusyError as error:
+                return self.json(409, {'error': str(error)})
+            except (OSError, ValueError) as error:
+                return self.json(500, {'error': str(error)})
         if path == '/api/tts/session':
             return self.json(200, self.server.jobs.session.snapshot())
         if path == '/api/catalog':
@@ -732,6 +759,13 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '0'))
             if length <= 0:
                 raise ValueError('Select a video or enter a link.')
+            if parsed.path == '/api/storage/cleanup':
+                if length > 65536:
+                    raise ValueError('The cleanup request is too long.')
+                selection = json.loads(self.rfile.read(length))
+                if not isinstance(selection, dict):
+                    raise ValueError('Select items to delete.')
+                return self.json(200, self.server.cleanup(selection))
             if parsed.path == '/api/watch-progress':
                 if length > 8192:
                     raise ValueError('The playback request is too long.')
