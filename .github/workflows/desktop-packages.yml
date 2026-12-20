@@ -3,7 +3,6 @@ name: Desktop packages
 on:
   push:
     branches: [main, macos-desktop]
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -52,40 +51,9 @@ jobs:
           python -m pip install filelock==3.32.3
           python -B -m unittest discover -s app/tests -v
       - name: Build and smoke-test macOS
-        run: |
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            python -B macos/build.py --version "${GITHUB_REF_NAME#v}" --output Share/IELTS-Speak-King-macos-arm64.dmg
-          else
-            python -B macos/build.py --output Share/IELTS-Speak-King-macos-arm64.dmg
-          fi
+        run: python -B macos/build.py --output Share/IELTS-Speak-King-macos-arm64.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: IELTS-Speak-King-macos-arm64
           path: Share/IELTS-Speak-King-macos-arm64.dmg
           if-no-files-found: error
-
-  release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: packages
-          merge-multiple: true
-      - name: Publish desktop downloads
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd packages
-          windows="IELTS-Speak-King-${GITHUB_REF_NAME}-windows-x64.zip"
-          macos="IELTS-Speak-King-${GITHUB_REF_NAME}-macos-arm64.dmg"
-          mv IELTS-Speak-King-windows-x64.zip "$windows"
-          mv IELTS-Speak-King-macos-arm64.dmg "$macos"
-          sha256sum "$windows" "$macos" > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "IELTS Speak King $GITHUB_REF_NAME" --notes-from-tag \
-            "$windows" "$macos" SHA256SUMS.txt
