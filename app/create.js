@@ -223,8 +223,8 @@
             const loading = resources.download?.id === 'speakers' &&
                 ['downloading', 'installing'].includes(resources.download.status);
             breaks.textContent = loading ? 'Speaker breaks · Installing…' : speakers.available
-                ? 'New paragraph per speaker · On' : 'Add speaker breaks · Optional';
-            breaks.title = 'Manage automatic paragraph breaks in Resource Pack';
+                ? 'Speaker labels and breaks · On' : 'Add speaker labels and breaks · Optional';
+            breaks.title = 'Manage speaker labels and breaks in Resource Pack';
         }
         if (!videoSourceReady()) {
             const fullMissing = selection === 'full' || (selection === 'both' &&

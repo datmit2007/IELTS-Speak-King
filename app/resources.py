@@ -86,7 +86,7 @@ if WINDOWS or MACOS:
         'model.onnx', 'titanet.onnx', 'lib/sherpa_onnx/__init__.py',
         *(f'lib/sherpa_onnx/lib/{name}' for name in speaker_libs)), False)
     PACKS['speakers'] = ('Speaker breaks · Pyannote',
-                         'Optional for Text only. Starts a new paragraph when the speaker changes. Requires either Cohere model.',
+                         'Optional for Text only. Starts a new paragraph with a speaker label when the speaker changes. Requires either Cohere model.',
                          ('speakers',))
 if WINDOWS:
     PACKS['higgs'] = ('Higgs', 'Create audio from a WAV reference and its transcript. Requires NVIDIA CUDA.',

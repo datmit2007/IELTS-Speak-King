@@ -31,11 +31,13 @@ def speaker_turns(wave, root):
 
 class Paragraphs:
     def __init__(self, turns):
+        speakers = {speaker for _, _, speaker in turns}
         self.turns = iter(turns)
         self.pending = next(self.turns, None)
         self.active = []
         self.previous = None
-        self.last = None
+        self.last = next(iter(speakers)) if len(speakers) == 1 else None
+        self.multiple_speakers = len(speakers) > 1
         self.blocks = []
 
     def speaker(self, start, end):
@@ -56,7 +58,7 @@ class Paragraphs:
 
     def add(self, text, words):
         # Slice the original transcript so punctuation and unaligned words survive.
-        cuts = [0]
+        cuts = [(0, self.last)]
         cursor = 0
         for word in words:
             pos = text.find(word['text'], cursor)
@@ -64,16 +66,32 @@ class Paragraphs:
                 continue
             cursor = pos + len(word['text'])
             speaker = self.speaker(word['start_ms'], word['end_ms'])
-            if self.last is not None and speaker != self.last:
-                cuts.append(pos)
+            if self.last is None:
+                cuts[0] = (0, speaker)
+            elif speaker != self.last:
+                cuts.append((pos, speaker))
             self.last = speaker
-        for i, (left, right) in enumerate(zip(cuts, cuts[1:] + [len(text)])):
+        for (left, speaker), (right, _) in zip(cuts, cuts[1:] + [(len(text), None)]):
             part = text[left:right].strip()
             if not part:
                 continue
-            # Don't leave a short reply split by an arbitrary ASR chunk boundary.
-            join_short = self.last is not None and self.blocks and len(self.blocks[-1].split()) < 5
-            if i == 0 and self.blocks and (join_short or not self.blocks[-1].endswith(('.', '!', '?', '…'))):
-                self.blocks[-1] += ' ' + part
-            else:
-                self.blocks.append(part)
+            if self.blocks:
+                previous_speaker, previous_text = self.blocks[-1]
+                # Don't leave a short reply split by an arbitrary ASR chunk boundary.
+                join_short = self.multiple_speakers and speaker is not None and len(previous_text.split()) < 5
+                if speaker == previous_speaker and (join_short or not previous_text.endswith(('.', '!', '?', '…'))):
+                    self.blocks[-1] = (speaker, previous_text + ' ' + part)
+                    continue
+            self.blocks.append((speaker, part))
+
+    def render(self):
+        labels = {}
+        paragraphs = []
+        previous_speaker = None
+        for speaker, text in self.blocks:
+            if speaker is not None and speaker != previous_speaker:
+                number = labels.setdefault(speaker, len(labels) + 1)
+                text = f'Speaker {number}: {text}'
+            paragraphs.append(text)
+            previous_speaker = speaker
+        return '\n\n'.join(paragraphs)
