@@ -1,5 +1,14 @@
-"""Local speaker turns for Text only. All text comes from Cohere."""
+"""Speaker turns and timestamps for Text only. All speech text comes from Cohere."""
 import sys
+
+
+MARKER_INTERVAL_MS = 30_000
+
+
+def timestamp_label(bucket):
+    minutes, seconds = divmod(bucket * MARKER_INTERVAL_MS // 1000, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f'[{hours:02}:{minutes:02}:{seconds:02}]' if hours else f'[{minutes:02}:{seconds:02}]'
 
 
 def speaker_turns(wave, root):
@@ -39,6 +48,7 @@ class Paragraphs:
         self.last = next(iter(speakers)) if len(speakers) == 1 else None
         self.multiple_speakers = len(speakers) > 1
         self.blocks = []
+        self.last_bucket = -1
 
     def speaker(self, start, end):
         while self.pending and self.pending[0] < end:
@@ -56,39 +66,56 @@ class Paragraphs:
         # Prefer continuity when two speakers overlap equally.
         return max(self.active, key=lambda t: (min(end, t[1]) - max(start, t[0]), t[2] == self.last))[2]
 
-    def add(self, text, words):
+    def add(self, text, words, *, start_ms=0):
         # Slice the original transcript so punctuation and unaligned words survive.
         cuts = [(0, self.last)]
+        markers = []
         cursor = 0
         for word in words:
             pos = text.find(word['text'], cursor)
             if pos < 0:
                 continue
             cursor = pos + len(word['text'])
+            bucket = word['start_ms'] // MARKER_INTERVAL_MS
+            if bucket > self.last_bucket:
+                markers.append((pos, bucket))
+                self.last_bucket = bucket
             speaker = self.speaker(word['start_ms'], word['end_ms'])
             if self.last is None:
                 cuts[0] = (0, speaker)
             elif speaker != self.last:
                 cuts.append((pos, speaker))
             self.last = speaker
+        if self.last_bucket < 0 and text.strip():
+            # If the first chunk has no aligned words, its start is still known.
+            self.last_bucket = start_ms // MARKER_INTERVAL_MS
+            markers.append((len(text) - len(text.lstrip()), self.last_bucket))
         for (left, speaker), (right, _) in zip(cuts, cuts[1:] + [(len(text), None)]):
-            part = text[left:right].strip()
+            raw = text[left:right]
+            part = raw.strip()
             if not part:
                 continue
+            start = left + len(raw) - len(raw.lstrip())
+            part_markers = [(pos - start, bucket) for pos, bucket in markers if start <= pos < right]
             if self.blocks:
-                previous_speaker, previous_text = self.blocks[-1]
+                previous_speaker, previous_text, previous_markers = self.blocks[-1]
                 # Don't leave a short reply split by an arbitrary ASR chunk boundary.
                 join_short = self.multiple_speakers and speaker is not None and len(previous_text.split()) < 5
                 if speaker == previous_speaker and (join_short or not previous_text.endswith(('.', '!', '?', '…'))):
-                    self.blocks[-1] = (speaker, previous_text + ' ' + part)
+                    offset = len(previous_text) + 1
+                    previous_markers.extend((offset + pos, bucket) for pos, bucket in part_markers)
+                    self.blocks[-1] = (speaker, previous_text + ' ' + part, previous_markers)
                     continue
-            self.blocks.append((speaker, part))
+            self.blocks.append((speaker, part, part_markers))
 
     def render(self):
         labels = {}
         paragraphs = []
         previous_speaker = None
-        for speaker, text in self.blocks:
+        for speaker, text, markers in self.blocks:
+            for pos, bucket in reversed(markers):
+                space = ' ' if pos and not text[pos - 1].isspace() else ''
+                text = text[:pos] + space + timestamp_label(bucket) + ' ' + text[pos:]
             if speaker is not None and speaker != previous_speaker:
                 number = labels.setdefault(speaker, len(labels) + 1)
                 text = f'Speaker {number}: {text}'

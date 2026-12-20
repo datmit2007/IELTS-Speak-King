@@ -80,16 +80,12 @@ def transcribe_text(role, wave, output, processor, model, language):
         except Exception as error:
             print(f'Speaker detection unavailable: {error}. Using ordinary paragraphs.', flush=True)
     paragraphs = Paragraphs(turns)
-    timed = paragraphs.multiple_speakers
     print(f'\nModel: {role} transcribing', flush=True)
     for start, end, duration, samples in audio_chunks(wave):
         if float(abs(samples).max()) > 1e-5:
-            result = recognize(samples, processor, model, timed, None if language == 'auto' else language,
-                               keep_text=timed)
-            if timed:
-                paragraphs.add(result['text'], timed_words(result['chunks'], start, end))
-            else:
-                paragraphs.add(result, [])
+            result = recognize(samples, processor, model, True, None if language == 'auto' else language,
+                               keep_text=True)
+            paragraphs.add(result['text'], timed_words(result['chunks'], start, end), start_ms=start)
         progress_line('[3/4] Transcribing', end / 1000, duration / 1000)
     print(flush=True)
     if not paragraphs.blocks:
