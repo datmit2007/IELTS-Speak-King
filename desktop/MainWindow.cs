@@ -176,7 +176,7 @@ namespace SpeakKing
                 };
                 await view.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top && location.origin === '" + backend.Origin.GetLeftPart(UriPartial.Authority)
-                    + "') { window.speakKingDesktop = true; window.speakKingText = true; window.speakKingMediaPicker = true; window.speakKingHevcImport = true; }");
+                    + "') { window.speakKingDesktop = true; window.speakKingText = true; window.speakKingMediaPicker = true; window.speakKingHevcImport = true; window.speakKingSpeakerCount = true; }");
                 view.WebMessageReceived += async (from, message) =>
                 {
                     if (!IsLocal(message.Source))
@@ -233,6 +233,7 @@ namespace SpeakKing
                             string language = parts.Length > 3 ? parts[3] : null;
                             string path;
                             string hevcTags = parts.Length > 5 ? parts[5] : null;
+                            string speakerCount = textOnly && parts.Length > 6 ? parts[6] : null;
                             if (parts.Length > 4 && parts[4].Length > 0)
                             {
                                 path = parts[4] == selectedMediaToken ? selectedMediaPath : null;
@@ -246,7 +247,7 @@ namespace SpeakKing
                                 result = "{\"pathUnavailable\":true}";
                             }
                             if (path != null)
-                                result = await Task.Run(() => backend.ImportMedia(path, parts[2], language, textOnly, hevcTags));
+                                result = await Task.Run(() => backend.ImportMedia(path, parts[2], language, textOnly, hevcTags, speakerCount));
                         }
                         catch (Exception) { result = "{\"error\":\"Could not open this file. Try selecting it again.\"}"; }
                         if (!IsDisposed && IsLocal(view.Source))

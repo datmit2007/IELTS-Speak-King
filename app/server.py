@@ -159,7 +159,8 @@ class Jobs:
                 self.update(stopping=True)
             return self.snapshot()
 
-    def reserve(self, name, uploading=False, kind='asr', asr_mode='both', language=None, hevc_tags=(), webm_codecs=()):
+    def reserve(self, name, uploading=False, kind='asr', asr_mode='both', language=None, hevc_tags=(), webm_codecs=(),
+                speaker_count=None):
         with self.lock:
             if self.job and self.job['status'] in ('uploading', 'running'):
                 raise BusyError('Another item is being processed. Please wait for it to finish.')
@@ -175,6 +176,8 @@ class Jobs:
                 self.job['hevc_tags'] = hevc_tags
             if kind == 'text':
                 self.job['uploaded'] = uploading
+                if speaker_count is not None:
+                    self.job['speaker_count'] = speaker_count
             self.update()
             return self.snapshot()
 
@@ -299,6 +302,8 @@ class Jobs:
                 command.extend(('--asr-mode', mode))
             if text_output:
                 command.extend(('--text-output', str(text_output), '--language', job['language']))
+                if job.get('speaker_count') is not None:
+                    command.extend(('--speaker-count', str(job['speaker_count'])))
             elif job['kind'] == 'asr':
                 command.extend(('--language', job.get('language', 'en')))
                 for codec in job.get('webm_codecs', ()):
@@ -910,7 +915,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not path.is_absolute() or not path.is_file():
                         raise ValueError('Select an audio or video file.')
                     with self.server.jobs.lock:
-                        self.reserve_text(path.name, data.get('asr_mode'), data.get('language'), uploading=False)
+                        self.reserve_text(path.name, data.get('asr_mode'), data.get('language'),
+                                          uploading=False, speaker_count=data.get('speaker_count'))
                         self.server.jobs.start(path)
                     return self.json(202, {'job': self.server.jobs.snapshot()})
                 if not path.is_absolute() or path.suffix.lower() not in VIDEO_EXTENSIONS:
@@ -941,7 +947,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         selection = query.get('asr_mode', [None])[0]
                         if text_only:
-                            job = self.reserve_text(name, selection, query.get('language', ['auto'])[0], uploading=True)
+                            job = self.reserve_text(name, selection, query.get('language', ['auto'])[0], uploading=True,
+                                                    speaker_count=query.get('speaker_count', [None])[0])
                         else:
                             mode = video_mode(selection, 'video')
                             job = self.server.jobs.reserve(name, uploading=True, asr_mode=mode,
@@ -992,13 +999,20 @@ class Handler(BaseHTTPRequestHandler):
             self.json(500, {'error': str(error)})
 
 
-    def reserve_text(self, name, mode, language, *, uploading):
+    def reserve_text(self, name, mode, language, *, uploading, speaker_count=None):
         if Path(name).suffix.lower() not in VIDEO_EXTENSIONS | AUDIO_EXTENSIONS:
             raise ValueError('Choose an audio or video file.')
         if mode not in ('nano', 'full') or language not in ('auto', 'vi', 'en'):
             raise ValueError('Choose a transcription model and language.')
         video_mode(mode, 'video')
-        return self.server.jobs.reserve(name, uploading=uploading, kind='text', asr_mode=mode, language=language)
+        if speaker_count in (None, ''):
+            speaker_count = None
+        elif type(speaker_count) in (str, int) and str(speaker_count) in {str(n) for n in range(1, 17)}:
+            speaker_count = int(speaker_count)
+        else:
+            raise ValueError('Choose a speaker count from 1 to 16, or Auto.')
+        return self.server.jobs.reserve(name, uploading=uploading, kind='text', asr_mode=mode, language=language,
+                                        speaker_count=speaker_count)
 
 
 def main():

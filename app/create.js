@@ -8,6 +8,8 @@
     const language = document.querySelector('#text-language');
     const spokenLanguages = {video:'en', text:'auto'};
     const textModel = document.querySelector('#text-model');
+    const speakerCount = document.querySelector('#speaker-count');
+    const selectedSpeakerCount = () => textOnly() && pack('speakers')?.available ? speakerCount.value : '';
     const audioFile = /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|wma|aif|aiff|amr|mka|weba|caf|m4b)$/i;
     const urlInput = document.querySelector('#create-url');
     const drop = document.querySelector('#create-drop');
@@ -219,6 +221,7 @@
         const speakers = pack('speakers');
         const breaks = document.querySelector('#speaker-breaks');
         breaks.hidden = !textOnly() || !videoSourceReady() || !speakers;
+        document.querySelector('#speaker-count-field').hidden = breaks.hidden || !speakers?.available;
         if (!breaks.hidden) {
             const loading = resources.download?.id === 'speakers' &&
                 ['downloading', 'installing'].includes(resources.download.status);
@@ -451,6 +454,8 @@
         if (job?.kind === 'text') {
             setOutput('text');
             textModel.value = job.asr_mode;
+            speakerCount.value = String(job.speaker_count ?? '');
+            speakerCount.optionPicker.refresh();
             language.value = spokenLanguages.text = job.language;
             textModel.optionPicker.refresh();
             language.optionPicker.refresh();
@@ -821,6 +826,7 @@
             const request = new XMLHttpRequest();
             const params = new URLSearchParams({name:selected.name, asr_mode:selection});
             params.set('language', language.value);
+            if (selectedSpeakerCount()) params.set('speaker_count', selectedSpeakerCount());
             if (!textOnly() && webmCodecs) params.set('webm_codecs', webmCodecs);
             if (!textOnly() && hevcTags) params.set('hevc_tags', hevcTags);
             request.open('POST', (textOnly() ? '/api/create/text?' : '/api/create/video?') + params);
@@ -855,14 +861,15 @@
             window.speakKingImportResult = finish;
             try {
                 if (selected.native) macVideo.postMessage({action:'import', mode:selection,
-                    language:language.value, textOnly:textOnly(), hevcTags, webmCodecs});
+                    language:language.value, textOnly:textOnly(), speakerCount:selectedSpeakerCount(), hevcTags, webmCodecs});
                 else {
                     const action = textOnly() ? 'transcribe' : 'import-video';
                     const message = 'speak-king:' + action + ':' + selection + ':' + language.value;
                     // The Windows host keeps the file path and receives the player's codec support separately.
-                    const request = window.speakKingHevcImport
+                    let request = window.speakKingHevcImport
                         ? message + ':' + (selected.windowsToken || '') + ':' + (textOnly() ? '' : hevcTags)
                         : selected.windowsToken ? message + ':' + selected.windowsToken : message;
+                    if (window.speakKingSpeakerCount && textOnly()) request += ':' + selectedSpeakerCount();
                     if (selected.windowsToken) webview.postMessage(request);
                     else {
                         try {
@@ -878,6 +885,10 @@
         });
     }
     async function submitMedia(selected, selection) {
+        if (selectedSpeakerCount() && windowsMove && !window.speakKingSpeakerCount) {
+            if (selected.windowsToken) throw new Error('Update the desktop launcher to set the number of speakers.');
+            return uploadMedia(selected, selection);
+        }
         const native = selected.windowsToken || selected.native ||
             (windowsMove && (!textOnly() || window.speakKingText));
         if (native) {

@@ -91,7 +91,7 @@ namespace SpeakKing
                 return reader.ReadToEnd();
         }
 
-        internal string ImportMedia(string path, string asrMode, string language, bool textOnly, string hevcTags)
+        internal string ImportMedia(string path, string asrMode, string language, bool textOnly, string hevcTags, string speakerCount)
         {
             var route = textOnly ? "api/create/read" : "api/create/move";
             var request = (HttpWebRequest)WebRequest.Create(new Uri(Origin, route));
@@ -101,7 +101,9 @@ namespace SpeakKing
             request.Timeout = 5000;
             request.ReadWriteTimeout = 5000;
             request.Headers["X-Speak-King-Import"] = importToken;
-            var data = System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new { path, asr_mode = asrMode, language, hevc_tags = hevcTags }));
+            var data = System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {
+                path, asr_mode = asrMode, language, hevc_tags = hevcTags, speaker_count = speakerCount
+            }));
             using (var stream = request.GetRequestStream())
                 stream.Write(data, 0, data.Length);
             WebResponse response;

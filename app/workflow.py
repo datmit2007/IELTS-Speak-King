@@ -751,9 +751,12 @@ def asr_worker(role):
                 worker.wait()
 
 
-def run_recognition(worker, wave, output, language, *, text_only=False):
+def run_recognition(worker, wave, output, language, *, text_only=False, speaker_count=None):
     try:
-        worker.stdin.write(json.dumps([str(wave.resolve()), str(output.resolve()), language, text_only]) + '\n')
+        request = [str(wave.resolve()), str(output.resolve()), language, text_only]
+        if speaker_count is not None:
+            request.append(speaker_count)
+        worker.stdin.write(json.dumps(request) + '\n')
         worker.stdin.flush()
     except BrokenPipeError:
         pass
@@ -763,7 +766,7 @@ def run_recognition(worker, wave, output, language, *, text_only=False):
         raise RuntimeError('The speech recognition worker stopped before it finished.')
 
 
-def transcribe_text(source, output, mode, language):
+def transcribe_text(source, output, mode, language, speaker_count=None):
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise ValueError('Install FFmpeg to extract audio.')
@@ -774,7 +777,7 @@ def transcribe_text(source, output, mode, language):
         except subprocess.CalledProcessError:
             raise ValueError('Could not read audio. Choose a file with a playable audio track.') from None
         with asr_worker(mode) as worker:
-            run_recognition(worker, wave, output, language, text_only=True)
+            run_recognition(worker, wave, output, language, text_only=True, speaker_count=speaker_count)
 
 
 def transcribe(wave, worker, language):
@@ -1070,6 +1073,8 @@ def main():
     parser.add_argument('--projects', type=Path, default=projects_path(ROOT) / 'asr')
     parser.add_argument('--no-open', action='store_true')
     parser.add_argument('--text-output', type=Path, help='Transcribe local audio or video directly to a new TXT file')
+    parser.add_argument('--speaker-count', type=int, choices=range(1, 17),
+                        help='Known number of speakers for Text only (requires the speaker pack)')
     parser.add_argument('--webm-codec', action='append', default=[],
                         choices=WEBM_CODECS, help='WebM video/audio pair supported by the player')
     parser.add_argument('--hevc-tag', action='append', default=[], choices=('hev1', 'hvc1'),
@@ -1082,6 +1087,8 @@ def main():
                         help='Refresh channel metadata and fetch missing avatars for existing YouTube projects.')
     parser.add_argument('--refresh-thumbnails', action='store_true', help='Fetch source thumbnails for existing video projects.')
     args = parser.parse_args()
+    if args.speaker_count is not None and args.text_output is None:
+        parser.error('--speaker-count requires --text-output')
     if args.refresh_thumbnails:
         refresh_thumbnails(args.projects.resolve())
         return
@@ -1106,7 +1113,7 @@ def main():
             parser.error('Choose a new TXT file for the transcript.')
         if args.asr_mode == 'both':
             parser.error('Select nano or full for a text transcript.')
-        transcribe_text(Path(raw).resolve(strict=True), output, args.asr_mode, args.language or 'auto')
+        transcribe_text(Path(raw).resolve(strict=True), output, args.asr_mode, args.language or 'auto', args.speaker_count)
         return
     if args.finalize:
         transcript = Path(raw).resolve(strict=True)

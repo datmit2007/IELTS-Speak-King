@@ -259,14 +259,16 @@ class LocalAppTests(unittest.TestCase):
     def test_text_transcript_keeps_original_and_requires_confirmed_deletion(self):
         source = self.root / 'Bản ghi.01.m4a'
         source.write_bytes(b'original')
-        payload = json.dumps(dict(path=str(source), asr_mode='full', language='vi')).encode()
+        payload = json.dumps(dict(path=str(source), asr_mode='full', language='vi', speaker_count='2')).encode()
         route = '/api/create/read'
         with patch.object(app, 'IMPORT_TOKEN', 'native'), patch.object(self.jobs, 'start') as start:
             self.assertEqual(self.request(route, payload)[0], 403)
             code, _, response = self.request(route, payload, {'X-Speak-King-Import': 'native'})
             self.assertEqual(code, 202)
             start.assert_called_once_with(source)
-        item_id = json.loads(response)['job']['id']
+        job = json.loads(response)['job']
+        self.assertEqual(job['speaker_count'], 2)
+        item_id = job['id']
         output = self.jobs.directory / (item_id + '.txt')
         process = MagicMock()
         process.__enter__.return_value = process
@@ -274,7 +276,8 @@ class LocalAppTests(unittest.TestCase):
         output.write_text('Chào buổi sáng.', encoding='utf-8')
         with patch.object(app.subprocess, 'Popen', return_value=process) as launch:
             self.jobs.run(str(source))
-        self.assertEqual(launch.call_args.args[0][-6:], ['--asr-mode', 'full', '--text-output', str(output), '--language', 'vi'])
+        self.assertEqual(launch.call_args.args[0][-8:],
+                         ['--asr-mode', 'full', '--text-output', str(output), '--language', 'vi', '--speaker-count', '2'])
         self.assertFalse(output.exists())
         self.assertEqual(self.jobs.snapshot()['status'], 'complete')
         self.assertEqual(json.loads(self.request('/api/transcripts')[2])[0]['name'], source.name)

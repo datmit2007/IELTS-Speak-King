@@ -11,7 +11,7 @@ def timestamp_label(bucket):
     return f'[{hours:02}:{minutes:02}:{seconds:02}]' if hours else f'[{minutes:02}:{seconds:02}]'
 
 
-def speaker_turns(wave, root):
+def speaker_turns(wave, root, speaker_count=None):
     import soundfile as sf
 
     sys.path.insert(0, str(root / 'lib'))
@@ -25,7 +25,7 @@ def speaker_turns(wave, root):
             pyannote=s.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(root / 'model.onnx')),
             num_threads=2),
         embedding=s.SpeakerEmbeddingExtractorConfig(model=str(root / 'titanet.onnx'), num_threads=2),
-        clustering=s.FastClusteringConfig(threshold=0.5),
+        clustering=s.FastClusteringConfig(num_clusters=speaker_count or -1, threshold=0.75),
         min_duration_on=0.1, min_duration_off=0.3)
     if not config.validate():
         raise ValueError('Invalid speaker models')

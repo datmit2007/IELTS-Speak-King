@@ -241,6 +241,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         do {
             let body = ["path": selection.url.path, "asr_mode": values["mode"] as? String ?? "",
                         "language": values["language"] as? String ?? "",
+                        "speaker_count": values["speakerCount"] as? String ?? "",
                         "webm_codecs": values["webmCodecs"] as? String ?? "",
                         "hevc_tags": values["hevcTags"] as? String ?? ""]
             request.httpBody = try JSONSerialization.data(withJSONObject: body)

@@ -68,7 +68,7 @@ def timed_words(chunks, start, end):
             previous_end = finish
 
 
-def transcribe_text(role, wave, output, processor, model, language):
+def transcribe_text(role, wave, output, processor, model, language, speaker_count=None):
     from speakers import Paragraphs, speaker_turns
 
     root = ASR_MODELS_ROOT / 'Pyannote'
@@ -76,7 +76,9 @@ def transcribe_text(role, wave, output, processor, model, language):
     if (root / 'model.onnx').is_file() and (root / 'titanet.onnx').is_file():
         try:
             print('Detecting speaker changes', flush=True)
-            turns = speaker_turns(wave, root)
+            turns = speaker_turns(wave, root, speaker_count)
+            detected = len({speaker for _, _, speaker in turns})
+            print(f'Speaker detection: {detected} distinct labels', flush=True)
         except Exception as error:
             print(f'Speaker detection unavailable: {error}. Using ordinary paragraphs.', flush=True)
     paragraphs = Paragraphs(turns)
@@ -142,9 +144,9 @@ def main(role, parent_pid):
     print(f'\nModel: {role} ready', flush=True)
     line = sys.stdin.readline()
     if line:
-        wave, output, language, text_only = json.loads(line)
+        wave, output, language, text_only, *options = json.loads(line)
         if text_only:
-            transcribe_text(role, Path(wave), Path(output), processor, model, language)
+            transcribe_text(role, Path(wave), Path(output), processor, model, language, *options)
         else:
             transcribe(role, Path(wave), Path(output), processor, model, language)
 
